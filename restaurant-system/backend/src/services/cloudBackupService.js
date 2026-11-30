@@ -182,10 +182,10 @@ const createLocalBackupOnly = async (backupDir) => {
   if (fs.existsSync(uploadsDir)) toInclude.push(uploadsDir);
 
   if (toInclude.length === 0) {
-    console.warn("[Cloud Backup] Nothing found to include in local backup. Aborting.");
-    return;
+    throw new Error("Nothing was found to include in the local backup.");
   }
 
+  const encPath = `${tarPath}.enc`;
   try {
     const args = ["-czf", tarPath, ...toInclude];
     const tar = spawnSync("tar", args, { stdio: "inherit" });
@@ -193,9 +193,15 @@ const createLocalBackupOnly = async (backupDir) => {
     if (tar.status !== 0) throw new Error(`tar exited with code ${tar.status}`);
 
     if (process.platform !== "win32") fs.chmodSync(tarPath, 0o600);
-    const encPath = `${tarPath}.enc`;
     encryptFile(tarPath, encPath, encKey);
+    if (!fs.existsSync(encPath) || fs.statSync(encPath).size <= 28) {
+      throw new Error("The encrypted backup archive is missing or empty.");
+    }
     cleanupOldBackups(backupDir);
+    return encPath;
+  } catch (error) {
+    if (fs.existsSync(encPath)) fs.unlinkSync(encPath);
+    throw error;
   } finally {
     if (fs.existsSync(tarPath)) fs.unlinkSync(tarPath);
   }
@@ -330,7 +336,7 @@ const executeNightlyCloudBackup = async () => {
       return;
     }
 
-    // Use system tar command (available on Linux/Raspberry Pi)
+    // Use the system tar command available on Linux.
     const args = ["-czf", tarPath, ...toInclude];
     const tar = spawnSync("tar", args, { stdio: "inherit" });
     if (tar.error) {
@@ -384,7 +390,7 @@ const cleanupOldBackups = (backupDir) => {
 /* 
  * This checks if a backup has already run today (since 3:00 AM). 
  * If not, it executes it immediately. This handles the scenario where 
- * the Raspberry Pi or server was turned off overnight.
+ * the server was turned off overnight.
  */
 const getLatestRemoteBackupTime = async () => {
   try {

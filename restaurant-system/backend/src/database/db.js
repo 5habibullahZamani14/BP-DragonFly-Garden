@@ -10,7 +10,7 @@ const sqlite3 = require("sqlite3").verbose();
 const path = require("path");
 const fs = require("fs");
 
-const dbPath = path.resolve(__dirname, "database.sqlite");
+const dbPath = path.resolve(process.env.DRAGONFLY_DATABASE_PATH || path.join(__dirname, "database.sqlite"));
 
 let _db = null;
 
@@ -68,7 +68,8 @@ const close = () => {
 };
 
 // Immediately open on module load
-open().catch((err) => {
+const ready = open();
+ready.catch((err) => {
   console.error("Failed to open database on startup:", err);
 });
 
@@ -108,6 +109,7 @@ module.exports = {
   // lifecycle
   open,
   close,
+  ready,
   // expose path for callers that need it
   dbPath,
 };

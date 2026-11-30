@@ -21,7 +21,7 @@
 
 import { QrCode, Leaf, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.png";
+import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.webp";
 
 export const LandingView = () => {
   const { t } = useTranslation();

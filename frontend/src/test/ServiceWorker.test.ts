@@ -15,6 +15,7 @@ type MockRequest = {
 type MockFetchEvent = {
   request: MockRequest;
   respondWith: (response: Promise<unknown> | unknown) => void;
+  waitUntil: (promise: Promise<unknown>) => void;
 };
 
 describe("service worker request caching", () => {
@@ -62,14 +63,16 @@ describe("service worker request caching", () => {
 
   const dispatchFetch = async (request: MockRequest) => {
     let response: Promise<unknown> | unknown;
+    const lifetimePromises: Promise<unknown>[] = [];
     if (!fetchHandler) throw new Error("The service worker did not register a fetch handler.");
     fetchHandler({
       request,
       respondWith: (value) => {
         response = value;
       },
+      waitUntil: (promise) => lifetimePromises.push(promise),
     });
-    return await response;
+    return { response: await response, lifetime: Promise.all(lifetimePromises) };
   };
 
   it.each([
@@ -103,10 +106,31 @@ describe("service worker request caching", () => {
       destination: "script",
     };
 
-    await dispatchFetch(request);
+    const result = await dispatchFetch(request);
+    await result.lifetime;
 
     expect(fetchMock).toHaveBeenCalledWith(request);
     expect(cacheStorage.open).toHaveBeenCalledWith("dragonfly-garden-pwa-v3");
     expect(cache.put).toHaveBeenCalledWith(request, expect.objectContaining({}));
+  });
+
+  it("returns static assets before the background cache write finishes", async () => {
+    let finishCacheWrite: (() => void) | undefined;
+    cache.put.mockImplementation(() => new Promise<void>((resolve) => {
+      finishCacheWrite = resolve;
+    }));
+    const request = {
+      url: "https://restaurant.test/assets/app.js",
+      method: "GET",
+      mode: "same-origin",
+      destination: "script",
+    };
+
+    const result = await dispatchFetch(request);
+
+    expect(result.response).toEqual({ ok: true, clone: expect.any(Function) });
+    expect(cache.put).toHaveBeenCalled();
+    finishCacheWrite?.();
+    await result.lifetime;
   });
 });

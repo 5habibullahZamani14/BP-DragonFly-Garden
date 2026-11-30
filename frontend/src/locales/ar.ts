@@ -254,6 +254,7 @@ export default {
     "payment.orderCancelled": "تم إلغاء الطلب بنجاح",
     "payment.failedCancel": "فشل في إلغاء الطلب",
     "customer.failedLoadMenu": "فشل تحميل القائمة. الرجاء التحديث.",
+    "customer.failedLoadTable": "تعذر الاتصال بهذا الطاولة. يمكنك تصفح القائمة، لكن يرجى تحديث الصفحة قبل الطلب.",
     "customer.failedSendOrder": "مشكلة في الشبكة — فشل إرسال الطلب.",
     "customer.staffNotified": "تم إخطار الموظفين. سنكون معك قريباً.",
     "customer.failedNotifyStaff": "فشل إخطار الموظفين. يرجى المحاولة مرة أخرى.",

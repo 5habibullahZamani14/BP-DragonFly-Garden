@@ -22,7 +22,7 @@ const {
 const { all, run, get: dbGet } = require("../utils/dbUtils");
 
 const FRONTEND_BASE_URL = process.env.FRONTEND_BASE_URL || "http://127.0.0.1:4173";
-const DEFAULT_CAPTIVE_PORTAL_TARGET = "http://10.42.0.1:5000/";
+const DEFAULT_CAPTIVE_PORTAL_TARGET = `http://127.0.0.1:${Number(process.env.PORT) || 5000}/`;
 
 const normalizeUrl = (value) => {
   if (!value || typeof value !== "string") return DEFAULT_CAPTIVE_PORTAL_TARGET;
@@ -48,53 +48,31 @@ const getRestaurantSetting = (key) =>
 /*
  * resolveOrderingBaseUrl returns a stable base URL used for printed table
  * QR codes. It prefers an explicitly configured target, otherwise uses the
- * incoming LAN host or detected network address. Raspberry Pi deployments
- * retain the runtime hotspot setting.
+ * incoming LAN host or detected network address.
  */
 const resolveOrderingBaseUrl = async (req) => {
-  const localIp = getLocalNetworkAddress();
   const port = Number(process.env.PORT) || 5000;
 
   if (process.env.CAPTIVE_PORTAL_TARGET) {
     return normalizeBaseUrl(process.env.CAPTIVE_PORTAL_TARGET);
   }
 
-  if (localIp !== "10.42.0.1") {
-    const requestBaseUrl = getServerBaseUrlFromRequest(req);
-    if (requestBaseUrl) return normalizeBaseUrl(requestBaseUrl);
-    if (localIp) return `http://${localIp}:${port}`;
-  }
+  const requestBaseUrl = getServerBaseUrlFromRequest(req);
+  if (requestBaseUrl) return normalizeBaseUrl(requestBaseUrl);
 
-  if (localIp) {
-    if (localIp === "10.42.0.1") {
-      // Running on the Pi
-      try {
-        const rawValue = await getRestaurantSetting("captive_portal_target");
-        if (rawValue) {
-          return normalizeBaseUrl(rawValue);
-        }
-      } catch (err) {
-        console.warn("Could not load captive portal target from settings:", err && err.message ? err.message : err);
-      }
-      return `http://10.42.0.1:${port}`;
-    } else {
-      // Running on PC/laptop or other local networks
-      return `http://${localIp}:${port}`;
-    }
-  }
+  const localIp = getLocalNetworkAddress();
+  if (localIp) return `http://${localIp}:${port}`;
 
-  // Fallback if no network IP is detected
-  if (process.env.CAPTIVE_PORTAL_TARGET) {
-    return normalizeBaseUrl(process.env.CAPTIVE_PORTAL_TARGET);
-  }
   try {
     const rawValue = await getRestaurantSetting("captive_portal_target");
     if (rawValue) {
       return normalizeBaseUrl(rawValue);
     }
-  } catch (err) {}
+  } catch (err) {
+    console.warn("Could not load captive portal target from settings:", err && err.message ? err.message : err);
+  }
 
-  return `http://127.0.0.1:${port}`;
+  return DEFAULT_CAPTIVE_PORTAL_TARGET.replace(/\/$/, "");
 };
 
 /*
@@ -148,8 +126,6 @@ const getBroadcast = () => broadcastFn;
 /*
  * buildOrderingUrl embeds both the numeric table ID and the QR code string in
  * the URL so the frontend has both values without a second lookup after loading.
- * In Raspberry Pi hotspot deployments, the captive portal target is used as a
- * stable host for printed table QR codes and captive portal redirects.
  */
 const buildOrderingUrl = async (req, table) => {
   const baseUrl = await resolveOrderingBaseUrl(req);

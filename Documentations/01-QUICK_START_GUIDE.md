@@ -1,15 +1,14 @@
 # 01 - QUICK START
 
-This is a checklist, not a five-minute installation. It assumes the Raspberry Pi has
-already been installed, configured, and tested. For a new installation, use
-[02-PI_SETUP_GUIDE.md](02-PI_SETUP_GUIDE.md) or
+This is a checklist, not a five-minute installation. It assumes the Windows PC or Mac
+has already been installed, configured, and tested. For a new installation, use
+[02-MACOS_SETUP_GUIDE.md](02-MACOS_SETUP_GUIDE.md) or
 [03-LAPTOP_SETUP_GUIDE.md](03-LAPTOP_SETUP_GUIDE.md).
 
 ## What you need
 
-- A configured Raspberry Pi or Windows computer with the project installed.
-- Node.js 20 or newer on Windows; use the version and systemd setup described in the
-  relevant installation guide on Linux.
+- A configured Windows PC or Mac with the project installed.
+- Node.js 20 or newer.
 - A valid machine-specific backend `.env` containing a non-placeholder `JWT_SECRET`.
 - A receipt printer installed and tested by the operating system.
 - Manager login credentials. Do not put credentials in this document.
@@ -21,8 +20,9 @@ assume a model, width, or cutter based on an example in an old guide.
 ## Start and verify the configured system
 
 1. Start the server:
-   - Raspberry Pi with systemd: `sudo systemctl start dragonfly-garden`
-   - Windows: double-click the Manager or Employee desktop shortcut, or run
+   - Mac: open Terminal in the project folder and run `npm start` from
+     `restaurant-system/backend`.
+   - Windows PC: double-click the Manager or Employee desktop shortcut, or run
      [`START_DRAGONFLY_GARDEN.bat`](../Start%20the%20app%20in%20deployment%20form/Pc/START_DRAGONFLY_GARDEN.bat)
      for the manager view. The backend starts in the background; no command window
      needs to stay open.
@@ -36,7 +36,7 @@ assume a model, width, or cutter based on an example in an old guide.
 
 ## If something fails
 
-- Network setup: [02.2-NETWORK_HOTSPOT.md](02.2-NETWORK_HOTSPOT.md)
+- Mac setup: [02-MACOS_SETUP_GUIDE.md](02-MACOS_SETUP_GUIDE.md)
 - Printer setup/troubleshooting: [04-PRINTER_TROUBLESHOOTING.md](04-PRINTER_TROUBLESHOOTING.md)
 - Backups/recovery: [05-DISASTER_RECOVERY.md](05-DISASTER_RECOVERY.md)
 - Updates: [06-UPDATE_GUIDE.md](06-UPDATE_GUIDE.md)

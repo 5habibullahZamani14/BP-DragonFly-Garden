@@ -91,7 +91,7 @@ const clearLegacyBrowserTokens = () => {
 
 clearLegacyBrowserTokens();
 
-const safeFetch = async <T>(path: string, init?: RequestInit, _qr?: string): Promise<T> => {
+const safeFetch = async <T>(path: string, init?: RequestInit, _qr?: string, timeoutMs?: number): Promise<T> => {
   const url = `${API_BASE}${path}`;
 
   const headers = new Headers(init?.headers);
@@ -102,22 +102,49 @@ const safeFetch = async <T>(path: string, init?: RequestInit, _qr?: string): Pro
     credentials: init?.credentials ?? "include",
   };
 
-  const res = await fetch(url, finalInit);
-  if (!res.ok) {
-    let errorMessage = `API Error: ${res.status} ${res.statusText}`;
-    let errorBody: unknown = null;
-    try {
-      errorBody = await res.json();
-      errorMessage = getApiErrorMessage(errorBody) || errorMessage;
-    } catch {
-      // Ignore JSON parse failures and keep the default status text.
+  const controller = timeoutMs ? new AbortController() : null;
+  let didTimeout = false;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let abortFromCaller: (() => void) | undefined;
+  if (controller && timeoutMs) {
+    timeoutId = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, timeoutMs);
+    if (init?.signal) {
+      abortFromCaller = () => controller.abort();
+      if (init.signal.aborted) abortFromCaller();
+      else init.signal.addEventListener("abort", abortFromCaller, { once: true });
     }
-    const err = new Error(errorMessage) as Error & { status?: number; body?: unknown };
-    err.status = res.status;
-    err.body = errorBody;
-    throw err;
   }
-  return (await res.json()) as T;
+
+  try {
+    const res = await fetch(url, {
+      ...finalInit,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) {
+      let errorMessage = `API Error: ${res.status} ${res.statusText}`;
+      let errorBody: unknown = null;
+      try {
+        errorBody = await res.json();
+        errorMessage = getApiErrorMessage(errorBody) || errorMessage;
+      } catch {
+        // Ignore JSON parse failures and keep the default status text.
+      }
+      const err = new Error(errorMessage) as Error & { status?: number; body?: unknown };
+      err.status = res.status;
+      err.body = errorBody;
+      throw err;
+    }
+    return (await res.json()) as T;
+  } catch (error) {
+    if (didTimeout) throw new Error(`Request timed out after ${timeoutMs}ms`);
+    throw error;
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+    if (abortFromCaller) init?.signal?.removeEventListener("abort", abortFromCaller);
+  }
 };
 
 /*
@@ -360,9 +387,9 @@ export type FinanceData = {
 // ── Menu ─────────────────────────────────────────────────────────────────────
 
 /* fetchMenu returns all available menu items. No role required. */
-export const fetchMenu = async (all?: boolean): Promise<MenuItem[]> => {
+export const fetchMenu = async (all?: boolean, timeoutMs?: number): Promise<MenuItem[]> => {
   const query = all ? "?all=true" : "";
-  return await safeFetch<MenuItem[]>(`/menu${query}`);
+  return await safeFetch<MenuItem[]>(`/menu${query}`, undefined, undefined, timeoutMs);
 };
 
 export interface MenuItem {
@@ -690,15 +717,15 @@ export type SelectedOption = {
 
 
 /* Exchange the printed table QR credential for a session, or read the current session. */
-export const fetchTable = async (qr: string) => {
+export const fetchTable = async (qr: string, timeoutMs?: number) => {
   if (/^table-[a-f0-9]{64}$/i.test(qr)) {
     return safeFetch<{ id: number; table_number: string }>("/tables/qr/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ qr_code: qr }),
-    });
+    }, undefined, timeoutMs);
   }
-  return safeFetch<{ id: number; table_number: string }>("/tables/current");
+  return safeFetch<{ id: number; table_number: string }>("/tables/current", undefined, undefined, timeoutMs);
 };
 
 // ── Payment counter ───────────────────────────────────────────────────────────
@@ -1379,13 +1406,32 @@ export interface VersionCheckResult {
   working_tree_clean: boolean;
   environment_files_unchanged: boolean;
   trusted_commit_signature: boolean;
+  maintenance_preflight?: {
+    eligible: boolean;
+    active_order_count?: number;
+    encrypted_backup_available?: boolean;
+    reasons: string[];
+  };
   reason: string;
+}
+
+export interface SystemUpdateOperationStatus {
+  in_progress: boolean;
+  phase: string;
+  restart_required: boolean;
+  target_commit: string | null;
 }
 
 export interface UpdateResult {
   success: boolean;
   message: string;
   commit?: string;
+  backup?: {
+    filename: string;
+    verified: boolean;
+    size: number;
+    created_at: string;
+  };
   restart_required?: boolean;
   restart_instructions?: string;
   logs?: string[];
@@ -1396,6 +1442,9 @@ export const checkSystemVersion = async (): Promise<VersionCheckResult> =>
     method: "POST",
     headers: { "Content-Type": "application/json" },
   });
+
+export const getSystemUpdateStatus = async (): Promise<SystemUpdateOperationStatus> =>
+  safeFetch<SystemUpdateOperationStatus>("/management/system/update-status");
 
 export const performSystemUpdate = async (targetCommit: string): Promise<UpdateResult> =>
   safeFetch<UpdateResult>("/management/system/update", {

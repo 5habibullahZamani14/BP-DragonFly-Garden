@@ -10,12 +10,7 @@ echo "Dragonfly Garden - manual data backup"
 echo "Project: $PROJECT_ROOT"
 echo "Stop the restaurant application before continuing."
 
-if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet dragonfly-garden; then
-  echo "ERROR: dragonfly-garden is active. Stop it and retry." >&2
-  exit 1
-fi
-
-if command -v ss >/dev/null 2>&1 && ss -H -ltn 'sport = :5000' | grep -q LISTEN; then
+if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:5000 -sTCP:LISTEN -t >/dev/null; then
   echo "ERROR: port 5000 is listening. Confirm the application is stopped and retry." >&2
   exit 1
 fi
@@ -26,12 +21,12 @@ if [[ ! -f "$DATABASE" ]]; then
 fi
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/dragonfly-backup.XXXXXX")"
-trap 'rm -rf -- "$STAGE"' EXIT
+trap 'rm -rf "$STAGE"' EXIT
 
-cp -- "$DATABASE" "$STAGE/database.sqlite"
+cp "$DATABASE" "$STAGE/database.sqlite"
 for suffix in -wal -shm; do
   if [[ -f "$DATABASE$suffix" ]]; then
-    cp -- "$DATABASE$suffix" "$STAGE/database.sqlite$suffix"
+    cp "$DATABASE$suffix" "$STAGE/database.sqlite$suffix"
   fi
 done
 
@@ -41,7 +36,7 @@ for relative in \
   restaurant-system/backend/uploads; do
   if [[ -d "$PROJECT_ROOT/$relative" ]]; then
     mkdir -p "$STAGE/$(dirname "$relative")"
-    cp -a -- "$PROJECT_ROOT/$relative" "$STAGE/$relative"
+    cp -R -p "$PROJECT_ROOT/$relative" "$STAGE/$relative"
   fi
 done
 

@@ -136,7 +136,7 @@ export const GardenAtmosphere = ({ disableEffects = false }: { disableEffects?: 
   );
 };
 
-import dragonflyTop from "@/assets/dragonfly-top.png";
+import dragonflyTop from "@/assets/dragonfly-top.webp";
 
 /*
  * DragonflyMark renders the top-down dragonfly PNG as a brand icon.
@@ -149,6 +149,8 @@ export const DragonflyMark = ({ className = "" }: { className?: string }) => (
     alt=""
     aria-hidden="true"
     className={`object-contain ${className}`}
+    loading="lazy"
+    decoding="async"
     draggable={false}
   />
 );

@@ -8,8 +8,9 @@ server-issued JWT sessions held in HttpOnly cookies.
 
 Core ordering and management run on the local Wi-Fi network inside the cafe. Optional email
 and cloud-backup integrations, and downloading code updates, require internet access. The
-initial deployment hardware was a Raspberry Pi 5.
-The backend can also run on Windows laptops/desktops and Linux PCs with Node.js installed.
+application targets Windows and macOS computers with Node.js installed. This project is
+developed on Windows; validate the full install and printer workflow on the target Mac
+before using it in service.
 
 ---
 
@@ -32,6 +33,15 @@ employees, inventory, system settings, and logs.
 The manager chatbot (DragonBot) was an optional bonus feature and has been removed from the
 current application at the restaurant owner's request. The owner felt it added unnecessary
 weight and slowed the system. The separate customer-feedback analysis feature remains available.
+
+The restaurant owner also decided not to use Raspberry Pi hardware. Its Linux interface was
+not convenient for restaurant operations, and the device was difficult to reach and update.
+Pi-specific launchers, Linux deployment instructions, and unused Linux-only printer
+discovery helpers have been removed. Shared application features remain in place, and the
+macOS printer path uses installed CUPS queues; validate the full install and printer workflow
+on the target Mac before relying on it. Historical internship reports, learning summaries,
+and logbooks are retained unchanged as archival records; they are not current installation
+instructions.
 
 ---
 
@@ -194,13 +204,11 @@ then exits. To use the app again, open any role shortcut; it starts a new backen
 if one is not already healthy. Startup and server output are saved under
 `restaurant-system\backend\logs`.
 
-The app cannot reliably enable a Wi-Fi hotspot automatically on every laptop:
-hotspot support, Wi-Fi adapter capabilities, OS permissions, and upstream
-network-sharing rules vary by device and operating system. Configure Windows
-Mobile Hotspot, macOS Internet Sharing, or Linux NetworkManager/hostapd
-manually, or use a router. A captive-portal prompt is also controlled by each
-customer device and is not guaranteed; table QR codes should point directly to
-the server's LAN address.
+The app does not enable a Wi-Fi hotspot automatically. Configure Windows Mobile Hotspot or
+macOS Internet Sharing in the operating system, or use a Wi-Fi router. Hotspot support,
+hardware, permissions, and network-sharing rules vary. A captive-portal prompt is controlled
+by each customer device and is not guaranteed; table QR codes should point directly to the
+server's LAN address.
 
 Printer discovery runs when the manager opens Printer Management and refreshes
 every 60 seconds while that section remains open. Selecting a default printer
@@ -216,35 +224,8 @@ The production frontend build targets current Chrome/Edge (105+), Firefox
 features can still affect rendering; this does not guarantee support for every
 historical browser version.
 
-On macOS or Linux, install Node.js 20 or newer, configure
-`restaurant-system/backend/.env`, then run `npm ci` and `npm run build` in
-`frontend/`; run `npm ci` and `npm start` in `restaurant-system/backend/`.
-The backend serves the built frontend on port 5000.
+## Deployment on macOS
 
-## Deployment on Raspberry Pi
-
-Build the frontend first, then start the backend. The Express server detects the built
-frontend and serves it as static files alongside the API.
-
-```
-cd frontend && npm ci && npm run build
-cd ../restaurant-system/backend && npm ci && npm run start
-```
-
-On the Pi, make sure backend config allows the local hotspot origin:
-
-- `HOST=0.0.0.0`
-- `PORT=5000`
-- `CORS_ALLOWED_ORIGINS=http://10.42.0.1:5000`
-- `CAPTIVE_PORTAL_TARGET=http://10.42.0.1:5000/`
-
-If `CAPTIVE_PORTAL_TARGET` is set in the backend environment, it will take precedence over the runtime value stored in `restaurant_settings`.
-
-If you want development access from the Vite dev server as well, you can include:
-
-- `http://localhost:5173`
-
-For systemd setup, use [02.4-SYSTEMD_SERVICES.md](./Documentations/02.4-SYSTEMD_SERVICES.md);
-the service account, project path, and Node executable must match the target Pi. See
-[02.2-NETWORK_HOTSPOT.md](./Documentations/02.2-NETWORK_HOTSPOT.md) before assuming the
-Pi address is `10.42.0.1`.
+Follow [02-MACOS_SETUP_GUIDE.md](./Documentations/02-MACOS_SETUP_GUIDE.md) for installing
+dependencies, building the frontend, configuring the backend, and starting the app.
+macOS printer discovery and printing use the installed macOS/CUPS printer queues.

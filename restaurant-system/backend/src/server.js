@@ -18,7 +18,6 @@ if (jwtSecretError) {
   process.exit(1);
 }
 const fs = require("fs");
-const os = require("os");
 const express = require("express");
 const http = require("http");
 const https = require("https");
@@ -38,7 +37,7 @@ const {
   createTrustedOriginMiddleware,
 } = require("./middleware/trustedOrigin");
 const { printCopies } = require("./services/receiptCopies");
-const { getValidatedRequestBaseUrl } = require("./utils/networkAddress");
+const { getValidatedRequestBaseUrl, pickPreferredLocalIp } = require("./utils/networkAddress");
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const retryAsync = async (work, attempts = 3, initialDelayMs = 5000) => {
@@ -70,6 +69,11 @@ const initializeDatabase = require("./database/init");
 const seedDatabase = require("./database/seed");
 const { executeNightlyCloudBackup, ensureCloudBackupUpToDate } = require("./services/cloudBackupService");
 const { compressImagesInDirectory } = require("./utils/imageCompressor");
+const {
+  guardUpdateMaintenance,
+  isUpdateMaintenanceActive,
+  registerUpdateMaintenanceHooks,
+} = require("./services/updateMaintenance");
 const db = require("./database/db");
 const printerService = require("./services/printerService");
 
@@ -83,7 +87,7 @@ const TRUST_PROXY_HOPS = Number(process.env.TRUST_PROXY_HOPS || 0);
 if (!Number.isInteger(TRUST_PROXY_HOPS) || TRUST_PROXY_HOPS < 0) {
   throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
 }
-const DEFAULT_CAPTIVE_PORTAL_TARGET = `${HTTPS_ENABLED ? "https" : "http"}://10.42.0.1:5000/`;
+const DEFAULT_CAPTIVE_PORTAL_TARGET = `${HTTPS_ENABLED ? "https" : "http"}://127.0.0.1:${Number(process.env.PORT) || 5000}/`;
 const normalizeUrl = (value) => {
   if (!value || typeof value !== "string") return DEFAULT_CAPTIVE_PORTAL_TARGET;
   const trimmed = value.trim();
@@ -100,19 +104,7 @@ const getRestaurantSetting = (key) =>
   });
 
 const getLocalNetworkAddress = () => {
-  const nets = os.networkInterfaces();
-  const candidates = [];
-  for (const ifaceList of Object.values(nets)) {
-    if (!ifaceList) continue;
-    for (const iface of ifaceList) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        candidates.push(iface.address);
-      }
-    }
-  }
-  return candidates.find((address) => address === "10.42.0.1")
-    || candidates[0]
-    || null;
+  return pickPreferredLocalIp();
 };
 
 const getServerBaseUrlFromRequest = (req) => {
@@ -137,13 +129,11 @@ const resolveCaptivePortalTarget = async (req) => {
   const localIp = getLocalNetworkAddress();
   const port = req.socket?.localPort || Number(process.env.PORT) || 5000;
 
-  if (localIp !== "10.42.0.1") {
-    const requestHostUrl = getServerBaseUrlFromRequest(req);
-    if (requestHostUrl) return normalizeUrl(requestHostUrl);
-    if (localIp) {
-      const protocol = req.secure || req.socket?.encrypted ? "https" : "http";
-      return normalizeUrl(`${protocol}://${localIp}:${port}`);
-    }
+  const requestHostUrl = getServerBaseUrlFromRequest(req);
+  if (requestHostUrl) return normalizeUrl(requestHostUrl);
+  if (localIp) {
+    const protocol = req.secure || req.socket?.encrypted ? "https" : "http";
+    return normalizeUrl(`${protocol}://${localIp}:${port}`);
   }
 
   try {
@@ -153,11 +143,6 @@ const resolveCaptivePortalTarget = async (req) => {
     }
   } catch (err) {
     console.warn("Could not load captive portal target from settings:", err && err.message ? err.message : err);
-  }
-
-  const requestHostUrl = getServerBaseUrlFromRequest(req);
-  if (requestHostUrl) {
-    return requestHostUrl;
   }
 
   return DEFAULT_CAPTIVE_PORTAL_TARGET;
@@ -329,6 +314,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(createManagerIssueCaptureMiddleware(managerIssueService.reportManagerIssue));
+app.use(guardUpdateMaintenance);
 
 app.use((req, res, next) => {
   if (!isShuttingDown) return next();
@@ -451,6 +437,9 @@ app.get(/^(?!\/(?:menu|orders|tables|payments|management|menu-images|feedback-im
 /* Health and readiness endpoints */
 app.get('/health', (req, res) => res.json({ status: 'ok', time: Date.now() }));
 app.get('/ready', (req, res) => {
+  if (isUpdateMaintenanceActive()) {
+    return res.status(503).json({ ready: false, error: "System update maintenance is in progress." });
+  }
   db.get("SELECT 1 AS ready", (err) => {
     if (err) {
       console.error("Readiness check failed:", redactText(err.message || "Unknown error"));
@@ -477,10 +466,34 @@ const scheduledTasks = {
   salesReportInterval: null,
   inFlight: new Set(),
   shuttingDown: false,
+  maintenance: false,
 };
 
+registerUpdateMaintenanceHooks({
+  beforeMaintenance: async () => {
+    scheduledTasks.maintenance = true;
+    if (scheduledTasks.inFlight.size === 0) return;
+    let timeout;
+    try {
+      await Promise.race([
+        Promise.allSettled(Array.from(scheduledTasks.inFlight)),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => {
+            const error = new Error("Background tasks did not finish in time to safely update the system.");
+            error.status = 409;
+            reject(error);
+          }, 30_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+  afterMaintenance: () => { scheduledTasks.maintenance = false; },
+});
+
 const trackScheduledTask = (task) => {
-  if (scheduledTasks.shuttingDown) return;
+  if (scheduledTasks.shuttingDown || scheduledTasks.maintenance) return;
 
   const taskPromise = Promise.resolve().then(task);
   scheduledTasks.inFlight.add(taskPromise);
@@ -629,6 +642,11 @@ const runStartupStep = async (label, action) => {
 const startServer = async () => {
   const startupStartedAt = process.hrtime.bigint();
   try {
+    await runStartupStep(
+      "Interrupted system update recovery",
+      () => require("./controllers/managementController").recoverInterruptedSystemUpdate()
+    );
+
     /* Create all tables if they do not already exist. */
     await runStartupStep("Database initialization", initializeDatabase);
 

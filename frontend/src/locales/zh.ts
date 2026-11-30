@@ -259,6 +259,7 @@ export default {
     "payment.orderCancelled": "订单已成功取消",
     "payment.failedCancel": "取消订单失败",
     "customer.failedLoadMenu": "加载菜单失败。请刷新。",
+    "customer.failedLoadTable": "无法连接此餐桌。您可以浏览菜单，但下单前请刷新页面。",
     "customer.failedSendOrder": "网络问题 — 订单发送失败。",
     "customer.staffNotified": "已通知工作人员。我们将尽快为您服务。",
     "customer.failedNotifyStaff": "通知工作人员失败。请重试。",

@@ -38,4 +38,18 @@ describe("API_BASE", () => {
       expect.objectContaining({ cache: "no-store" })
     );
   });
+
+  it("aborts a customer menu request that exceeds its startup timeout", async () => {
+    vi.stubEnv("PROD", false);
+    const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { fetchMenu } = await import("@/lib/api");
+
+    await expect(fetchMenu(false, 10)).rejects.toThrow("Request timed out after 10ms");
+    expect(fetchMock).toHaveBeenCalledWith("/menu", expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }));
+  });
 });

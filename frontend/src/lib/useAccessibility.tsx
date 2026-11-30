@@ -68,7 +68,7 @@ export const AccessibilityProvider: React.FC<{ children: React.ReactNode }> = ({
     const lng = i18n.language || "en";
 
     if (lng === "zh") {
-      selectedFont = "'Noto Serif SC', serif";
+      selectedFont = "'Noto Serif SC', 'Songti SC', 'SimSun', serif";
       bodyWeight = "400";
     } else if (lng === "ar" || lng === "fa") {
       selectedFont = "'Amiri', serif";

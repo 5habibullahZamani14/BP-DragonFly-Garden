@@ -276,6 +276,7 @@ export default {
     "payment.orderCancelled": "Order cancelled successfully",
     "payment.failedCancel": "Failed to cancel order",
     "customer.failedLoadMenu": "Failed to load menu. Please refresh.",
+    "customer.failedLoadTable": "Could not connect this table. You can browse the menu, but please refresh before ordering.",
     "customer.failedSendOrder": "Network issue — order failed to send.",
     "customer.staffNotified": "Staff has been notified. We will be with you shortly.",
     "customer.failedNotifyStaff": "Failed to notify staff. Please try again.",

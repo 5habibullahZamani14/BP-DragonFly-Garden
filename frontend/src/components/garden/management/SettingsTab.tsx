@@ -22,14 +22,14 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { CardSkeleton } from "@/components/ui/LoadingSkeletons";
 import { TimeInput12Hour } from "@/components/ui/TimeInput12Hour";
 import { Skeleton } from "@/components/ui/skeleton";
-import { fetchSettings, updateSetting, fetchManagerProfile, updateManagerProfile, fetchBackups, fetchCloudBackups, createBackup, restoreBackup, restoreCloudBackup, restoreUploadedBackup, downloadBackup, fetchDataResetOptions, performDataReset, applyDefaultCardSize, fetchPatterns, BackupFile, checkSystemVersion, performSystemUpdate, VersionCheckResult } from "@/lib/api";
+import { fetchSettings, updateSetting, fetchManagerProfile, updateManagerProfile, fetchBackups, fetchCloudBackups, createBackup, restoreBackup, restoreCloudBackup, restoreUploadedBackup, downloadBackup, fetchDataResetOptions, performDataReset, applyDefaultCardSize, fetchPatterns, BackupFile, checkSystemVersion, getSystemUpdateStatus, performSystemUpdate, VersionCheckResult } from "@/lib/api";
 import { CheckCircle2, Eye, EyeOff, Loader2, Database, DownloadCloud, UploadCloud, CloudDownload, AlertCircle, Percent, AlertTriangle, RefreshCw, Printer, Wifi, Cable, Bluetooth, Search, Check, X, FileText } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { DataCleanupTab } from "./DataCleanupTab";
-import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.png";
+import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.webp";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDateTime12Hour } from "@/lib/timeFormat";
 
@@ -497,6 +497,8 @@ export const SettingsTab = ({
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionCheckResult | null>(null);
   const [updateInProgress, setUpdateInProgress] = useState(false);
+  const [updateRestartRequired, setUpdateRestartRequired] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState("");
   const [updateMsg, setUpdateMsg] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Printer management state
@@ -582,6 +584,60 @@ export const SettingsTab = ({
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    getSystemUpdateStatus()
+      .then((status) => {
+        if (!active) return;
+        setUpdateInProgress(status.in_progress);
+        setUpdateRestartRequired(status.restart_required);
+        onUpdateInProgressChange?.(status.in_progress);
+        setUpdatePhase(status.phase);
+        if (status.restart_required) {
+          setUpdateMsg({
+            text: "The update is installed. Restart the backend before accepting orders or payments.",
+            isError: false,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        safeConsoleError("Failed to load system update status", error);
+      });
+    return () => { active = false; };
+  }, [onUpdateInProgressChange]);
+
+  useEffect(() => {
+    if (!updateInProgress) return;
+    let active = true;
+    const pollUpdateStatus = async () => {
+      try {
+        const status = await getSystemUpdateStatus();
+        if (!active) return;
+        setUpdatePhase(status.phase);
+        setUpdateInProgress(status.in_progress);
+        setUpdateRestartRequired(status.restart_required);
+        onUpdateInProgressChange?.(status.in_progress);
+        if (status.restart_required) {
+          setUpdateMsg({
+            text: "The update is installed. Restart the backend before accepting orders or payments.",
+            isError: false,
+          });
+        } else if (status.in_progress) {
+          setUpdateMsg({ text: `System update in progress: ${status.phase}.`, isError: false });
+        }
+      } catch (error: unknown) {
+        if (!active) return;
+        safeConsoleError("Failed to refresh system update status", error);
+        setUpdateMsg({ text: `Could not refresh update progress: ${getErrorMessage(error)}`, isError: true });
+      }
+    };
+    const interval = window.setInterval(() => { void pollUpdateStatus(); }, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [updateInProgress, onUpdateInProgressChange]);
 
   // WebSocket listener for real-time settings updates
   useWebSocket([
@@ -756,7 +812,7 @@ export const SettingsTab = ({
     }
     showConfirmation(
       "Confirm System Update",
-      `DragonFly Garden will validate commit ${reviewedCommit.slice(0, 12)} in a separate temporary worktree, run backend tests, build the frontend, then fast-forward this installation. It will not change restaurant data or .env files. Make sure a current backup is verified and no orders or payments are in progress. The backend must be restarted afterward. Continue?`,
+      `DragonFly Garden will stop new changes, wait for in-flight requests and scheduled tasks to finish, verify there are no active or unpaid orders, create and verify an encrypted backup, test the reviewed commit in a temporary workspace, and trial database migrations on a disposable copy. The live database and .env are not changed during installation; the new server may apply schema changes after restart. Continue?`,
       async () => {
         setUpdateInProgress(true);
         onUpdateInProgressChange?.(true);
@@ -765,11 +821,12 @@ export const SettingsTab = ({
           const result = await performSystemUpdate(reviewedCommit);
           if (result.success) {
             setUpdateAvailable(false);
+            setUpdateRestartRequired(true);
             setVersionInfo((current) => current
               ? { ...current, current_commit: result.commit || reviewedCommit, needs_update: false, can_update: false }
               : current);
             setUpdateMsg({
-              text: `✅ ${result.message} ${result.restart_instructions || "Restart the backend before using the updated system."} The displayed version refreshes after restart.`,
+              text: `✅ ${result.message} ${result.backup?.verified ? `Verified encrypted backup: ${result.backup.filename}. ` : ""}${result.restart_instructions || "Restart the backend before using the updated system."} The displayed version refreshes after restart.`,
               isError: false,
             });
           } else {
@@ -1513,7 +1570,7 @@ export const SettingsTab = ({
         </CardHeader>
         <CardContent className="space-y-4">
           {updateMsg && (
-            <div className={`p-3 rounded-lg text-sm font-medium ${
+            <div aria-live="polite" className={`p-3 rounded-lg text-sm font-medium ${
               updateMsg.isError
                 ? 'bg-red-100 text-red-800 border border-red-300'
                 : 'bg-green-100 text-green-800 border border-green-300'
@@ -1547,10 +1604,16 @@ export const SettingsTab = ({
             </div>
           )}
 
+          {updateInProgress && updatePhase && (
+            <div className="text-sm font-medium text-blue-900" role="status">
+              Update stage: {updatePhase}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <Button
               onClick={handleCheckForUpdates}
-              disabled={updateCheckLoading || updateInProgress}
+              disabled={updateCheckLoading || updateInProgress || updateRestartRequired}
               variant="outline"
               className="gap-2"
             >

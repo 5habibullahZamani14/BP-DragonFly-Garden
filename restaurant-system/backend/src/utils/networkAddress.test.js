@@ -1,6 +1,29 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { getLocalIpv4Addresses, getValidatedRequestBaseUrl } = require("./networkAddress");
+const os = require("node:os");
+const {
+  getLocalIpv4Addresses,
+  getValidatedRequestBaseUrl,
+  pickPreferredLocalIp,
+} = require("./networkAddress");
+
+test("local address selection uses the first reachable IPv4 address", (t) => {
+  const originalNetworkInterfaces = os.networkInterfaces;
+  t.after(() => {
+    os.networkInterfaces = originalNetworkInterfaces;
+  });
+  os.networkInterfaces = () => ({
+    ethernet: [
+      { family: "IPv4", address: "192.168.1.20", internal: false },
+      { family: "IPv4", address: "127.0.0.1", internal: true },
+      { family: "IPv6", address: "::1", internal: true },
+    ],
+    wifi: [{ family: "IPv4", address: "192.168.50.1", internal: false }],
+    link: [{ family: "IPv4", address: "169.254.1.1", internal: false }],
+  });
+
+  assert.equal(pickPreferredLocalIp(), "192.168.1.20");
+});
 
 test("request URLs reject spoofed hosts and forwarded protocol overrides", (t) => {
   const [localIp] = getLocalIpv4Addresses();

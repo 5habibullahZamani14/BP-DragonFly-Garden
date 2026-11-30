@@ -22,8 +22,7 @@ const pickPreferredLocalIp = () => {
     return null;
   }
 
-  return candidates.find((address) => address === "10.42.0.1")
-    || candidates.find((address) => address !== "127.0.0.1")
+  return candidates.find((address) => address !== "127.0.0.1")
     || candidates[0];
 };
 

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Baskervville:ital,wght@0,400;0,700;1,400&family=Merriweather:wght@300;400;700;900&family=Montserrat:wght@300;400;500;600;700&family=Playfair+Display:wght@400;600;700;900&display=swap');
+@import "./fonts.css";
 
 @font-face {
   font-family: "Roboto Condensed";
@@ -200,6 +200,16 @@
 
 /* ============== Component classes ============== */
 @layer components {
+  .customer-viewport-shell {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  .viewport-dialog-content {
+    max-height: calc(100vh - 2rem) !important;
+    max-height: calc(100dvh - 2rem) !important;
+  }
+
   .font-1 { font-family: var(--font-1), serif; }
   .font-2 { font-family: var(--font-2), serif; }
   .font-3 { font-family: var(--font-3), sans-serif; }

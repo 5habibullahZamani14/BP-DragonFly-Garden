@@ -1,8 +1,8 @@
 # 04 - PRINTER TROUBLESHOOTING
 
-The system submits Windows print jobs to the selected Windows printer queue. On Linux and
-Raspberry Pi, printing uses the configured system/CUPS printer path. A message that a job
-was accepted by Windows is not proof that paper printed successfully.
+The system submits Windows print jobs to the selected Windows printer queue. On macOS,
+printing uses the configured system/CUPS printer path. A message that a job was accepted
+by the operating system is not proof that paper printed successfully.
 
 ## Windows laptop
 
@@ -41,12 +41,13 @@ Windows print-queue path.
   the driver, and the printer determine the printable edges and cutter behavior.
 - Print a Windows test page, then submit an app test ticket and inspect the physical output.
 
-## Raspberry Pi / Linux
+## macOS
 
-- Check that CUPS lists the printer with `lpstat -p`.
-- Confirm the printer is enabled, connected, and selected in Printer Management.
-- Check CUPS and backend logs for the specific failure.
-- Confirm the selected queue/driver is compatible with the printer before using a raw
+- Confirm the printer is installed in **System Settings → Printers & Scanners** and print
+  a macOS test page.
+- In **Settings → Printer Management**, refresh discovery and select the installed queue.
+- Check the macOS print queue and backend logs for the specific failure.
+- Confirm the selected queue/driver is compatible with the printer before relying on a
   thermal-print configuration.
 
 ## Before putting a printer into service
@@ -58,4 +59,4 @@ Windows print-queue path.
 
 For platform-specific setup, see
 [03.2-PRINTER_SETUP.md](03.2-PRINTER_SETUP.md) (Windows) and
-[02.3-PRINTER_SETUP.md](02.3-PRINTER_SETUP.md) (Raspberry Pi).
+[02.2-MACOS_PRINTER_SETUP.md](02.2-MACOS_PRINTER_SETUP.md) (macOS).

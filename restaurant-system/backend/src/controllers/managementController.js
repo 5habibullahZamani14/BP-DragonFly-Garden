@@ -30,6 +30,8 @@ const jwt = require("jsonwebtoken");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const os = require("os");
+const { spawnSync } = require("child_process");
 const {
   setAuthCookie,
   PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS,
@@ -37,7 +39,15 @@ const {
 const { deriveEmployeeJwtRole } = require("../utils/employeeRole");
 const { listCloudBackups, downloadCloudBackup } = require("../services/cloudBackupService");
 const { redactText } = require("../middleware/secretRedaction");
-const { createSystemUpdateService } = require("../services/systemUpdateService");
+const {
+  createSanitizedUpdateEnvironment,
+  createSystemUpdateService,
+} = require("../services/systemUpdateService");
+const {
+  enterUpdateMaintenance,
+  leaveUpdateMaintenance,
+  markUpdateRestartRequired,
+} = require("../services/updateMaintenance");
 const { ensureSystemTables } = require("../utils/systemTables");
 const {
   validateManagerPassword,
@@ -60,9 +70,139 @@ const updateBranch = process.env.UPDATE_BRANCH || "main";
 const tmpDir = path.join(__dirname, "../../tmp");
 const versionFile = path.join(__dirname, "../../version.json");
 let systemUpdateService = null;
+const validateStagedDatabaseMigration = async (stagingRoot) => {
+  const verificationDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "dragonfly-update-migration-"));
+  const databasePath = path.join(verificationDirectory, "database.sqlite");
+  try {
+    if (process.platform !== "win32") fs.chmodSync(verificationDirectory, 0o700);
+    const checkpoint = await get("PRAGMA wal_checkpoint(TRUNCATE)");
+    if (!checkpoint || checkpoint.busy !== 0) {
+      throw new Error("The live database could not be checkpointed safely for migration validation.");
+    }
+
+    const liveDatabasePath = require("../database/db").dbPath;
+    if (!fs.existsSync(liveDatabasePath) || fs.statSync(liveDatabasePath).size === 0) {
+      throw new Error("The live database file is unavailable for migration validation.");
+    }
+    fs.copyFileSync(liveDatabasePath, databasePath);
+    if (process.platform !== "win32") fs.chmodSync(databasePath, 0o600);
+
+    const backendDirectory = path.join(stagingRoot, "restaurant-system", "backend");
+    const migrationScript = [
+      'const db = require("./src/database/db");',
+      'const initializeDatabase = require("./src/database/init");',
+      '(async () => {',
+      '  try { await db.ready; await initializeDatabase(); }',
+      '  finally { await db.close(); }',
+      '})().catch((error) => { console.error(error && error.message ? error.message : error); process.exitCode = 1; });',
+    ].join("\n");
+    const env = {
+      ...createSanitizedUpdateEnvironment("", ""),
+      DRAGONFLY_DATABASE_PATH: databasePath,
+    };
+    const validation = spawnSync(process.execPath, ["-e", migrationScript], {
+      cwd: backendDirectory,
+      env,
+      encoding: "utf8",
+      timeout: 15 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    });
+    if (validation.error || validation.status !== 0) {
+      const details = redactUpdateError(validation.stderr || validation.stdout || validation.error?.message || "Unknown migration validation error").slice(-2000);
+      throw new Error(`Staged database migration validation failed: ${details}`);
+    }
+  } finally {
+    fs.rmSync(verificationDirectory, { recursive: true, force: true });
+  }
+};
+const getSystemUpdatePreflight = async () => {
+  const activeOrders = await get(
+    `SELECT COUNT(*) AS count
+     FROM orders
+     WHERE payment_status IN ('unpaid', 'partially_paid')
+        OR (status IN ('queue', 'preparing', 'ready') AND customer_archived_at IS NULL)`
+  );
+  const reasons = [];
+  if (activeOrders.count > 0) {
+    reasons.push(`${activeOrders.count} active or unpaid order(s) must be completed before updating.`);
+  }
+  const encryptionKey = Buffer.from(process.env.BACKUP_ENC_KEY || "", "base64");
+  if (encryptionKey.length !== 32) {
+    reasons.push("A valid BACKUP_ENC_KEY is required to create a protected pre-update backup.");
+  }
+  const tarCheck = spawnSync("tar", ["--version"], { stdio: "ignore", timeout: 5000 });
+  if (tarCheck.error || tarCheck.status !== 0) {
+    reasons.push("The tar utility required to create and verify a complete backup is unavailable.");
+  }
+  return {
+    eligible: reasons.length === 0,
+    active_order_count: activeOrders.count,
+    encrypted_backup_available: encryptionKey.length === 32,
+    reasons,
+  };
+};
+const createVerifiedUpdateBackup = async () => {
+  const preflight = await getSystemUpdatePreflight();
+  if (!preflight.eligible) {
+    throw new Error(preflight.reasons.join(" "));
+  }
+
+  const checkpoint = await get("PRAGMA wal_checkpoint(TRUNCATE)");
+  if (!checkpoint || checkpoint.busy !== 0) {
+    throw new Error("The live database could not be checkpointed safely before backup.");
+  }
+  const { createLocalBackupOnly, decryptFile } = require("../services/cloudBackupService");
+  const backupPath = await createLocalBackupOnly(backupsDir);
+  if (!backupPath || !fs.existsSync(backupPath)) {
+    throw new Error("The pre-update backup was not created.");
+  }
+
+  const verificationDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "dragonfly-update-backup-"));
+  const decryptedArchivePath = path.join(verificationDirectory, "backup.tar.gz");
+  try {
+    if (process.platform !== "win32") fs.chmodSync(verificationDirectory, 0o700);
+    decryptFile(backupPath, decryptedArchivePath, process.env.BACKUP_ENC_KEY);
+    const archiveListing = spawnSync("tar", ["-tzf", decryptedArchivePath], {
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    });
+    if (archiveListing.error || archiveListing.status !== 0) {
+      throw new Error("The pre-update backup archive failed its integrity check.");
+    }
+    if (!archiveListing.stdout.split(/\r?\n/).some((entry) => /(?:^|\/)database\.sqlite$/.test(entry.replace(/\\/g, "/")))) {
+      throw new Error("The verified pre-update archive does not contain the restaurant database.");
+    }
+
+    return {
+      filename: path.basename(backupPath),
+      verified: true,
+      size: fs.statSync(backupPath).size,
+      created_at: fs.statSync(backupPath).mtime.toISOString(),
+    };
+  } catch (error) {
+    fs.rmSync(backupPath, { force: true });
+    throw error;
+  } finally {
+    fs.rmSync(verificationDirectory, { recursive: true, force: true });
+  }
+};
 const getSystemUpdateService = () => {
   if (!systemUpdateService) {
-    systemUpdateService = createSystemUpdateService({ repoRoot, branch: updateBranch });
+    systemUpdateService = createSystemUpdateService({
+      repoRoot,
+      branch: updateBranch,
+      expectedRemoteUrl: process.env.UPDATE_REMOTE_URL
+        || "https://github.com/5habibullahZamani14/BP-DragonFly-Garden.git",
+      preflight: getSystemUpdatePreflight,
+      createVerifiedBackup: createVerifiedUpdateBackup,
+      validateStagedDatabaseMigration,
+      enterMaintenance: enterUpdateMaintenance,
+      leaveMaintenance: leaveUpdateMaintenance,
+      markRestartRequired: markUpdateRestartRequired,
+    });
   }
   return systemUpdateService;
 };
@@ -558,7 +698,7 @@ const performDataReset = async (req, res, next) => {
         ["sst_rate", "0.06"],
         ["service_charge_enabled", "true"],
         ["service_charge_rate", "0.10"],
-        ["captive_portal_target", "http://10.42.0.1:5000/"],
+        ["captive_portal_target", ""],
         ["selected_printer", "BP_Dragonfly_Garden_Confirmed"],
         ["default_printer", "BP_Dragonfly_Garden_Confirmed"],
         ["default_card_size", "normal"],
@@ -1633,14 +1773,20 @@ const checkSystemVersion = async (_req, res) => {
   }
 };
 
+const getSystemUpdateStatus = (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(getSystemUpdateService().getOperationStatus());
+};
+
 const performSystemUpdate = async (req, res) => {
   try {
     const service = getSystemUpdateService();
     const result = await service.applyUpdate(req.body?.targetCommit);
     try {
-      await createLog("SYSTEM", "UPDATE_SUCCESS", "admin", "manager", null, null, {
+      await createLog("SYSTEM", "UPDATE_SUCCESS", req.user?.id || "manager", req.user?.name || "Manager", null, null, {
         commit: result.commit,
         logs: result.logs.join("\n"),
+        backup: result.backup,
         timestamp: new Date().toISOString(),
       });
     } catch (auditError) {
@@ -1653,7 +1799,7 @@ const performSystemUpdate = async (req, res) => {
       ? error.updateLogs.map((entry) => redactUpdateError(entry))
       : [];
     try {
-      await createLog("SYSTEM", "UPDATE_FAILED", "admin", "manager", null, null, {
+      await createLog("SYSTEM", "UPDATE_FAILED", req.user?.id || "manager", req.user?.name || "Manager", null, null, {
         error: safeMessage,
         logs: logs.join("\n"),
         timestamp: new Date().toISOString(),
@@ -1668,6 +1814,8 @@ const performSystemUpdate = async (req, res) => {
     });
   }
 };
+
+const recoverInterruptedSystemUpdate = () => getSystemUpdateService().recoverInterruptedUpdate();
 
 module.exports = {
   createLog,
@@ -1700,6 +1848,8 @@ module.exports = {
   restoreUploadedBackup,
   downloadBackup,
   checkSystemVersion,
+  getSystemUpdateStatus,
   performSystemUpdate,
+  recoverInterruptedSystemUpdate,
   setBroadcast,
 };

@@ -254,6 +254,7 @@ export default {
     "payment.orderCancelled": "ऑर्डर सफलतापूर्वक रद्द कर दिया गया",
     "payment.failedCancel": "ऑर्डर रद्द करने में विफल",
     "customer.failedLoadMenu": "मेनू लोड करने में विफल। कृपया रीफ्रेश करें।",
+    "customer.failedLoadTable": "इस टेबल से कनेक्ट नहीं हो सका। आप मेनू देख सकते हैं, लेकिन ऑर्डर देने से पहले रीफ्रेश करें।",
     "customer.failedSendOrder": "नेटवर्क समस्या - आदेश भेजने में विफल रहा।",
     "customer.staffNotified": "कर्मचारियों को सूचित कर दिया गया है। हम जल्द ही आपके साथ होंगे।",
     "customer.failedNotifyStaff": "कर्मचारियों को सूचित करने में विफल। कृपया पुनः प्रयास करें।",

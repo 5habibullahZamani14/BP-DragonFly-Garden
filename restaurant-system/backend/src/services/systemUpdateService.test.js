@@ -87,7 +87,7 @@ test.beforeEach(() => {
   );
   writeFile(
     path.join(repository, "frontend", "package.json"),
-    '{"name":"frontend","version":"1.0.0","scripts":{"build":"node scripts/build.cjs"}}\n'
+    '{"name":"frontend","version":"1.0.0","scripts":{"test":"node scripts/test.cjs","build":"node scripts/build.cjs"}}\n'
   );
   writeFile(
     path.join(repository, "frontend", "package-lock.json"),
@@ -128,6 +128,11 @@ test("runs npm installation, backend tests, and the frontend build in the staged
     "restaurant-system/backend/scripts/test.cjs": [
       'if (process.env.JWT_SECRET || process.env.RESEND_API_KEY) throw new Error("secret environment leaked");',
       'process.stdout.write("backend tests passed\\n");',
+      "",
+    ].join("\n"),
+    "frontend/scripts/test.cjs": [
+      'if (process.env.JWT_SECRET || process.env.RESEND_API_KEY) throw new Error("secret environment leaked");',
+      'process.stdout.write("frontend tests passed\\n");',
       "",
     ].join("\n"),
     "frontend/scripts/build.cjs": [
@@ -274,4 +279,148 @@ test("rejects a stale reviewed commit before preparing a worktree", async () => 
 
   await assert.rejects(service.applyUpdate(reviewedCommit), /remote update changed after review/);
   assert.deepEqual(fs.readdirSync(path.join(testRoot, "staging")), []);
+});
+
+test("blocks update before backup or maintenance when the operational preflight fails", async () => {
+  const originalCommit = git(repository, ["rev-parse", "HEAD"]);
+  const expectedCommit = publishRemoteUpdate({ "app.txt": "remote update" }, "Publish update");
+  let maintenanceEntered = false;
+  let backupCreated = false;
+  const service = createService({
+    validateStagedRelease: validateRelease,
+    preflight: async () => ({ eligible: false, reasons: ["An unpaid order remains active."] }),
+    enterMaintenance: async () => { maintenanceEntered = true; },
+    createVerifiedBackup: async () => { backupCreated = true; return { verified: true, filename: "backup.enc" }; },
+  });
+
+  const status = await service.getUpdateStatus();
+  assert.equal(status.can_update, false);
+  assert.match(status.reason, /unpaid order remains active/);
+  await assert.rejects(service.applyUpdate(expectedCommit), /unpaid order remains active/);
+  assert.equal(maintenanceEntered, false);
+  assert.equal(backupCreated, false);
+  assert.equal(git(repository, ["rev-parse", "HEAD"]), originalCommit);
+});
+
+test("creates a verified backup after entering maintenance and keeps writes locked until restart", async () => {
+  const expectedCommit = publishRemoteUpdate({ "app.txt": "remote update" }, "Publish update");
+  const calls = [];
+  const service = createService({
+    validateStagedRelease: validateRelease,
+    enterMaintenance: async () => { calls.push("maintenance"); },
+    createVerifiedBackup: async () => {
+      calls.push("backup");
+      return { verified: true, filename: "full_backup.tar.gz.enc", size: 128, created_at: new Date().toISOString() };
+    },
+  });
+
+  const result = await service.applyUpdate(expectedCommit);
+
+  assert.deepEqual(calls, ["maintenance", "backup"]);
+  assert.equal(result.backup.verified, true);
+  assert.equal(service.getOperationStatus().restart_required, true);
+  assert.equal(service.getOperationStatus().in_progress, false);
+});
+
+test("does not install an update when a staged database migration fails", async () => {
+  const originalCommit = git(repository, ["rev-parse", "HEAD"]);
+  const expectedCommit = publishRemoteUpdate({ "app.txt": "remote update" }, "Publish update");
+  let maintenanceReleased = false;
+  const service = createService({
+    validateStagedRelease: validateRelease,
+    validateStagedDatabaseMigration: async () => { throw new Error("migration failed on copied database"); },
+    leaveMaintenance: () => { maintenanceReleased = true; },
+  });
+
+  await assert.rejects(service.applyUpdate(expectedCommit), /migration failed on copied database/);
+
+  assert.equal(git(repository, ["rev-parse", "HEAD"]), originalCommit);
+  assert.equal(fs.readFileSync(path.join(repository, "frontend", "dist", "index.html"), "utf8"), "previous frontend");
+  assert.equal(maintenanceReleased, true);
+  assert.equal(service.getOperationStatus().restart_required, false);
+});
+
+test("recovers an interrupted frontend publish when Git did not advance", async () => {
+  const previousCommit = git(repository, ["rev-parse", "HEAD"]);
+  const currentDist = path.join(repository, "frontend", "dist");
+  const previousDistName = ".dist-previous-12345678-1234-1234-1234-123456789abc";
+  const replacementDistName = ".dist-update-12345678-1234-1234-1234-123456789abc";
+  const previousDist = path.join(repository, "frontend", previousDistName);
+  const replacementDist = path.join(repository, "frontend", replacementDistName);
+  fs.renameSync(currentDist, previousDist);
+  writeFile(path.join(currentDist, "index.html"), "partially published frontend");
+  writeFile(path.join(replacementDist, "index.html"), "staged frontend");
+  const journalPath = path.join(repository, ".git", "dragonfly-system-update.json");
+  writeFile(journalPath, JSON.stringify({
+    previous_commit: previousCommit,
+    target_commit: "b".repeat(40),
+    previous_dist: previousDistName,
+    replacement_dist: replacementDistName,
+    created_at: new Date().toISOString(),
+  }));
+  const service = createService({ validateStagedRelease: validateRelease });
+
+  const result = await service.recoverInterruptedUpdate();
+
+  assert.equal(result.rolled_back, true);
+  assert.equal(fs.readFileSync(path.join(currentDist, "index.html"), "utf8"), "previous frontend");
+  assert.equal(fs.existsSync(replacementDist), false);
+  assert.equal(fs.existsSync(journalPath), false);
+});
+
+test("cleans an interrupted staged worktree before serving the application", async () => {
+  const stagingPath = path.join(testRoot, "staging", `dragonfly-update-${"c".repeat(8)}-${"d".repeat(4)}-${"e".repeat(4)}-${"f".repeat(4)}-${"a".repeat(12)}`);
+  git(repository, ["worktree", "add", "--detach", stagingPath, "HEAD"]);
+  const service = createService();
+
+  await service.recoverInterruptedUpdate();
+
+  assert.equal(fs.existsSync(stagingPath), false);
+  assert.equal(git(repository, ["worktree", "list", "--porcelain"]).includes(stagingPath), false);
+});
+
+test("refuses updates from a repository other than the configured trusted origin", async () => {
+  const originalCommit = git(repository, ["rev-parse", "HEAD"]);
+  const expectedCommit = publishRemoteUpdate({ "app.txt": "remote update" }, "Publish update");
+  const service = createService({
+    expectedRemoteUrl: "https://github.com/someone-else/untrusted.git",
+    validateStagedRelease: validateRelease,
+  });
+
+  await assert.rejects(service.applyUpdate(expectedCommit), /does not match the trusted update repository/);
+  assert.equal(git(repository, ["rev-parse", "HEAD"]), originalCommit);
+});
+
+test("atomically claims and removes an interrupted update lock", async () => {
+  const journalPath = path.resolve(repository, git(repository, ["rev-parse", "--git-path", "dragonfly-system-update.json"]));
+  const lockPath = `${journalPath}.lock`;
+  writeFile(lockPath, JSON.stringify({ pid: 2147483647, token: "interrupted-update" }));
+
+  await createService().getUpdateStatus();
+
+  assert.equal(fs.existsSync(lockPath), false);
+  assert.equal(fs.readdirSync(path.dirname(lockPath)).some((name) => name.includes(".stale-")), false);
+});
+
+test("prevents a second backend process from using the same update repository", async () => {
+  const expectedCommit = publishRemoteUpdate({ "app.txt": "remote update" }, "Publish update");
+  let finishValidation;
+  const validationWait = new Promise((resolve) => { finishValidation = resolve; });
+  const firstService = createService({
+    validateStagedRelease: async (stagingRoot) => {
+      await validateRelease(stagingRoot);
+      await validationWait;
+    },
+  });
+  const update = firstService.applyUpdate(expectedCommit);
+
+  const lockPath = path.join(repository, ".git", "dragonfly-system-update.json.lock");
+  for (let attempt = 0; attempt < 500 && !fs.existsSync(lockPath); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(fs.existsSync(lockPath), true);
+  const secondService = createService();
+  await assert.rejects(secondService.getUpdateStatus(), /Another backend process is running a system update/);
+  finishValidation();
+  await update;
 });

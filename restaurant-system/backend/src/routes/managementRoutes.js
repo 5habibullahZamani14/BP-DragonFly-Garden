@@ -521,8 +521,14 @@ router.put("/menu-items/:itemId/modifiers/:groupId/default", setDefaultOption);
 router.post("/system/check-version", managementController.checkSystemVersion);
 
 /*
+ * GET /management/system/update-status
+ * Reports an update that is still running or waiting for the required restart.
+ */
+router.get("/system/update-status", managementController.getSystemUpdateStatus);
+
+/*
  * POST /management/system/update
- * Applies the exact reviewed fast-forward after staged tests and a frontend build.
+ * Applies the exact reviewed fast-forward after a verified backup and staged tests.
  * The backend process must be restarted separately after a successful update.
  */
 router.post("/system/update", managementController.performSystemUpdate);

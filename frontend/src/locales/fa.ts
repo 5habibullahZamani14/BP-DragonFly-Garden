@@ -254,6 +254,7 @@ export default {
     "payment.orderCancelled": "سفارش با موفقیت لغو شد",
     "payment.failedCancel": "لغو سفارش ناموفق بود",
     "customer.failedLoadMenu": "بارگیری منو انجام نشد. لطفاً صفحه را تازه‌سازی کنید.",
+    "customer.failedLoadTable": "اتصال به این میز برقرار نشد. می‌توانید منو را ببینید، اما پیش از سفارش صفحه را تازه کنید.",
     "customer.failedSendOrder": "مشکل شبکه — ارسال سفارش انجام نشد.",
     "customer.staffNotified": "به پرسنل اطلاع داده شد. به زودی به شما مراجعه می‌کنیم.",
     "customer.failedNotifyStaff": "اطلاع به پرسنل انجام نشد. لطفاً دوباره امتحان کنید.",

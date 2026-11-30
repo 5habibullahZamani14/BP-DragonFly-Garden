@@ -125,7 +125,7 @@ export const DateInputPicker = ({
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="!h-auto !max-h-[calc(100dvh-2rem)] !w-[calc(100vw-2rem)] !max-w-sm gap-0 overflow-y-auto rounded-3xl border-border/70 bg-card p-0 shadow-2xl sm:rounded-3xl">
+        <DialogContent className="viewport-dialog-content !h-auto !w-[calc(100vw-2rem)] !max-w-sm gap-0 overflow-y-auto rounded-3xl border-border/70 bg-card p-0 shadow-2xl sm:rounded-3xl">
           <DialogHeader className="px-6 pb-3 pt-6 text-left">
             <DialogTitle className="text-sm font-semibold tracking-wide text-muted-foreground">
               {label}

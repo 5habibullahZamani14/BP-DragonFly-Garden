@@ -21,7 +21,7 @@
 - Staff payment-counter and order-management workflows.
 - Manager administration, including menu, employee, settings, and operational data.
 - Backend API, local SQLite persistence, and real-time updates where implemented.
-- Local hosting on a Windows computer or Raspberry Pi/Linux host.
+- Local hosting on a Windows PC or Mac.
 - Integration with an operating-system printer queue.
 - Backup, restore, setup, and operational handover documentation.
 - Optional integrations, such as email, cloud backup, and AI feedback analysis, only when

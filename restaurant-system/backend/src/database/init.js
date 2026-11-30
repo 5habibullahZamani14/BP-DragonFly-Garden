@@ -10,7 +10,7 @@
  * application grows and new columns are added, this function checks whether
  * a column exists before trying to add it. This means you can deploy a new
  * version of the code without having to manually migrate the existing database
- * file on the Raspberry Pi.
+ * file.
  *
  * Database layout (tables and their relationships):
  *
@@ -103,6 +103,7 @@ const ensureIndex = async (indexName, tableName, columns) => {
 };
 
 const initializeDatabase = async () => {
+  await db.ready;
   // ==========================================
   // PHASE 1: CREATE BASE TABLES
   // ==========================================
@@ -762,7 +763,7 @@ const initializeDatabase = async () => {
   await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('sst_rate', '0.06')`);
   await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('service_charge_enabled', 'true')`);
   await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('service_charge_rate', '0.10')`);
-  await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('captive_portal_target', 'http://10.42.0.1:5000/')`);
+  await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('captive_portal_target', '')`);
 
   /* Printer settings for printer management system */
   await run(`INSERT OR IGNORE INTO restaurant_settings (key, value) VALUES ('selected_printer', 'BP_DragonFly_Garden_Confirmed')`);

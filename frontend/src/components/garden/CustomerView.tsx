@@ -42,7 +42,7 @@ import { PetalButton } from "./PetalButton";
 import { DragonflyMark } from "./GardenAtmosphere";
 import { WingedAccent } from "./WingedAccent";
 import { MenuItemSkeleton } from "@/components/ui/LoadingSkeletons";
-import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.png";
+import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.webp";
 import {
   Dialog,
   DialogContent,
@@ -76,6 +76,7 @@ import { SettingsModal } from "./SettingsModal";
 import { useTranslation } from "react-i18next";
 
 const formatRM = (v: number) => `RM ${(Number(v) || 0).toFixed(2)}`;
+const CUSTOMER_BOOTSTRAP_TIMEOUT_MS = 10000;
 
 const getMenuItemPrice = (item: MenuItem | Recommendation) => {
   if (item && item.is_promo && item.promo_affects_price && item.promo_discount_percent) {
@@ -159,7 +160,10 @@ const CAT_ICON: Record<string, typeof Soup> = {
 
 export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const { t, i18n } = useTranslation();
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const [customerStorageKey, setCustomerStorageKey] = useState(tableStorageKey || qrCode);
+  const customerStorageKeyRef = useRef(customerStorageKey);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [patterns, setPatterns] = useState<Pattern[]>([]);
   const [category, setCategory] = useState("All");
@@ -170,6 +174,8 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   });
   const [tableInfo, setTableInfo] = useState<{ id: number; table_number: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [menuLoadFailed, setMenuLoadFailed] = useState(false);
+  const [tableLoadFailed, setTableLoadFailed] = useState(false);
   const [connectionRefreshVersion, setConnectionRefreshVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   // Active orders (in queue / preparing / ready-but-not-yet-viewed-and-cleared)
@@ -254,9 +260,9 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     }
   });
 
-  const loadFeedbackList = useCallback(async () => {
+  const loadFeedbackList = useCallback(async (storageKey = customerStorageKey) => {
     try {
-      const refsStr = sessionStorage.getItem(`dfg_feedback_refs_${customerStorageKey}`);
+      const refsStr = sessionStorage.getItem(`dfg_feedback_refs_${storageKey}`);
       const refs = refsStr ? JSON.parse(refsStr) : [];
       if (!refs.length) {
         setFeedbackList([]);
@@ -265,7 +271,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       }
       const list = await fetchMyFeedback(qrCode, refs);
       sessionStorage.setItem(
-        `dfg_feedback_refs_${customerStorageKey}`,
+        `dfg_feedback_refs_${storageKey}`,
         JSON.stringify(refs.map((ref: { id: number }) => ({ id: ref.id }))),
       );
       setFeedbackList(list);
@@ -276,6 +282,8 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       setLoadingFeedback(false);
     }
   }, [qrCode, customerStorageKey]);
+  const loadFeedbackListRef = useRef(loadFeedbackList);
+  loadFeedbackListRef.current = loadFeedbackList;
 
   const hasUnseenFeedbackResponse = useMemo(() => {
     return feedbackList.some(
@@ -341,17 +349,62 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     }
   }, [tab, feedbackList, customerStorageKey, seenFeedbackReplies]);
 
-  // Load menu + table + tax settings + categories + patterns, then restore any active orders from the DB
+  // Show the menu as soon as its data arrives; table and display extras load independently.
   useEffect(() => {
     let alive = true;
     if (!hasLoadedCustomerDataRef.current) setLoading(true);
-    (async () => {
-      try {
-        const [m, table, settings, cats, p] = await Promise.all([fetchMenu(), fetchTable(qrCode), fetchPublicSettings(), fetchCategories(), fetchPublicPatterns()]);
+
+    const loadDisplayExtras = () => {
+      void fetchPublicSettings()
+        .then((settings) => {
+          if (!alive) return;
+          const sstEnabled = settings?.sst_enabled !== false && settings?.sst_enabled !== 'false';
+          const scEnabled = settings?.service_charge_enabled !== false && settings?.service_charge_enabled !== 'false';
+          const sstRate = sstEnabled ? parseFloat(String(settings?.sst_rate ?? 0.06)) : 0;
+          const scRate = scEnabled ? parseFloat(String(settings?.service_charge_rate ?? 0.10)) : 0;
+          setTaxSettings({ sstEnabled, sstRate, scEnabled, scRate });
+        })
+        .catch((error) => safeConsoleError("Failed to load customer tax settings", error));
+
+      void fetchCategories()
+        .then((categories) => {
+          if (alive) setCategoriesFromApi([...categories].sort((a, b) => a.display_order - b.display_order));
+        })
+        .catch((error) => safeConsoleError("Failed to load customer menu categories", error));
+
+      void fetchPublicPatterns()
+        .then((loadedPatterns) => {
+          if (alive) setPatterns(loadedPatterns || []);
+        })
+        .catch((error) => safeConsoleError("Failed to load customer menu patterns", error));
+    };
+
+    void fetchMenu(false, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
+      .then((items) => {
         if (!alive) return;
+        setMenu(items);
+        setMenuLoadFailed(false);
+        hasLoadedCustomerDataRef.current = true;
+        loadDisplayExtras();
+      })
+      .catch((error) => {
+        if (!alive) return;
+        safeConsoleError("Failed to load customer menu", error);
+        if (!hasLoadedCustomerDataRef.current) setMenuLoadFailed(true);
+        notify("error", translateRef.current("customer.failedLoadMenu"));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+
+    void fetchTable(qrCode, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
+      .then((table) => {
+        if (!alive) return;
+        setTableLoadFailed(false);
         const stableStorageKey = `table-${table.id}`;
-        if (customerStorageKey !== stableStorageKey) {
-          migrateCustomerStorage(customerStorageKey, stableStorageKey);
+        if (customerStorageKeyRef.current !== stableStorageKey) {
+          migrateCustomerStorage(customerStorageKeyRef.current, stableStorageKey);
+          customerStorageKeyRef.current = stableStorageKey;
           setCustomerStorageKey(stableStorageKey);
         }
         const currentUrl = new URL(window.location.href);
@@ -362,34 +415,25 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
           currentUrl.searchParams.set("table", String(table.id));
           window.history.replaceState(window.history.state, "", `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
         }
-        setMenu(m);
         setTableInfo(table);
-        setCategoriesFromApi(cats.sort((a, b) => a.display_order - b.display_order));
-        setPatterns(p || []);
-        // Load tax settings
-        const sstEnabled = settings?.sst_enabled !== false && settings?.sst_enabled !== 'false';
-        const scEnabled = settings?.service_charge_enabled !== false && settings?.service_charge_enabled !== 'false';
-        const sstRate = sstEnabled ? parseFloat(String(settings?.sst_rate ?? 0.06)) : 0;
-        const scRate = scEnabled ? parseFloat(String(settings?.service_charge_rate ?? 0.10)) : 0;
-        if (alive) setTaxSettings({ sstEnabled, sstRate, scEnabled, scRate });
-        hasLoadedCustomerDataRef.current = true;
-        if (alive) setLoading(false);
         void fetchActiveOrdersForTable(table.id, qrCode)
           .then((active) => {
             if (!alive) return;
             setOrders(active);
-            active.forEach(o => { prevStageRef.current[o.id] = o.status; });
+            active.forEach((order) => { prevStageRef.current[order.id] = order.status; });
           })
           .catch((error) => safeConsoleError("Failed to refresh active customer orders", error));
-        if (alive) void loadFeedbackList();
-      } catch (err) {
-        if (alive) notify("error", t("customer.failedLoadMenu"));
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
+        if (alive) void loadFeedbackListRef.current(stableStorageKey);
+      })
+      .catch((error) => {
+        if (!alive) return;
+        setTableLoadFailed(true);
+        safeConsoleError("Failed to load customer table", error);
+        notify("error", translateRef.current("customer.failedLoadTable"));
+      });
+
     return () => { alive = false; };
-  }, [notify, qrCode, customerStorageKey, connectionRefreshVersion]);
+  }, [notify, qrCode, connectionRefreshVersion]);
 
   // Persist cart / history / celebratedIds to sessionStorage
   useEffect(() => { sessionStorage.setItem(`dfg_cart_${customerStorageKey}`, JSON.stringify(cart)); }, [cart, customerStorageKey]);
@@ -842,7 +886,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   // The system relies on physical printed tickets for order fulfillment.
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-transparent text-foreground animate-fade-in" dir={i18n.dir()}>
+    <div className="customer-viewport-shell flex w-full overflow-hidden bg-transparent text-foreground animate-fade-in" dir={i18n.dir()}>
       <aside className="basis-1/5 sm:basis-[23%] md:basis-1/5 lg:basis-[11%] xl:basis-[10%] min-w-[3.25rem] max-w-[5rem] sm:max-w-[7rem] md:max-w-none h-full border-e border-border/60 bg-card/30 flex flex-col shrink-0 overflow-y-auto px-1 pt-[max(0.75rem,var(--safe-top))] pb-[max(0.75rem,var(--safe-bottom))] sm:px-2 sm:pt-4 sm:pb-4 md:pt-5 md:pb-5 shadow-[var(--shadow-soft)] z-50 no-scrollbar">
         <nav className="flex flex-col gap-1 sm:gap-1.5">
           {([
@@ -938,6 +982,15 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
       {pendingCart && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/95 backdrop-blur-md animate-fade-up px-6">
+          <button
+            type="button"
+            aria-label={t("ui.close")}
+            title={t("ui.close")}
+            onClick={cancelConfirmation}
+            className="fixed right-4 top-4 z-[51] grid h-10 w-10 place-items-center rounded-full border border-border/70 bg-card text-foreground shadow-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <X className="h-5 w-5" />
+          </button>
           {/* Final polish: circular glass card, refined ticks, engraved inner ring, elegant serif number */}
           <div className="relative mb-6" aria-hidden>
             <div className="rounded-full flex items-center justify-center bg-white/6 backdrop-blur-md" style={{ width: 160, height: 160 }}>
@@ -1014,8 +1067,17 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       {/* ══ DUPLICATE ORDER WARNING DIALOG ══════════════════════════════════ */}
       {showDuplicateWarning && (
         <div className="popup-backdrop fixed inset-0 z-[100] flex items-center justify-center px-5">
-          <div className="popup-surface w-full max-w-sm rounded-[28px] overflow-hidden animate-fade-up">
-            <div className="popup-frame-header px-6 py-5">
+          <div className="popup-surface relative w-full max-w-sm rounded-[28px] overflow-hidden animate-fade-up">
+            <button
+              type="button"
+              aria-label={t("ui.close")}
+              title={t("ui.close")}
+              onClick={() => setShowDuplicateWarning(false)}
+              className="absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full border border-border/70 bg-card/95 text-foreground shadow-sm backdrop-blur hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <div className="popup-frame-header px-6 py-5 pr-16">
               <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl border border-amber-200 bg-white/80 text-amber-700 shadow-sm">
                 <span className="text-2xl">⚠️</span>
               </div>
@@ -1066,6 +1128,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             src={bpDragonflyGardenLogo}
             alt=""
             className="h-11 w-11 shrink-0 object-contain"
+            decoding="async"
           />
           <div className="min-w-0 text-start">
             <p className="text-[0.6rem] font-bold uppercase tracking-[0.28em] text-foreground/55">
@@ -1091,6 +1154,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             src={bpDragonflyGardenLogo}
             alt=""
             className="h-8 w-8 shrink-0 object-contain"
+            decoding="async"
           />
           <div className="min-w-0 leading-tight">
             <p className="text-[0.55rem] font-bold uppercase tracking-[0.24em] text-foreground/55">
@@ -1325,7 +1389,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               >
                 {/* winged accent removed per request */}
                 {p.image_url && (
-                  <img src={p.image_url} alt="" className="absolute inset-0 h-full w-full rounded-[22px] object-cover opacity-50 mix-blend-overlay" />
+                  <img src={p.image_url} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full rounded-[22px] object-cover opacity-50 mix-blend-overlay" />
                 )}
                 <div className="relative flex flex-1 flex-col justify-between p-4">
                   <div>
@@ -1430,6 +1494,10 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               <MenuItemSkeleton key={i} />
             ))}
           </div>
+        ) : menuLoadFailed ? (
+          <div className="rounded-3xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
+            <p className="font-medium text-foreground/70">{t("customer.failedLoadMenu")}</p>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
             <Search className="mx-auto mb-2 h-8 w-8 text-foreground/30" />
@@ -1481,6 +1549,8 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                                 src={patternImage}
                                 alt={t("m.pattern.overlayAlt")}
                                 className="h-full w-full object-cover"
+                                loading="lazy"
+                                decoding="async"
                                 style={{
                                   opacity: pattern?.opacity ?? 0.4,
                                   transform: `scale(${pattern?.zoom ?? 1}) rotate(${pattern?.rotation ?? 0}deg) scaleX(${pattern?.flip_horizontal ? -1 : 1}) scaleY(${pattern?.flip_vertical ? -1 : 1})`,
@@ -2097,7 +2167,13 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 <span className="eyebrow">{t("customer.checkout")}</span>
                 <h2 className="mt-1 font-1 text-2xl font-semibold">{t("customer.yourCart")}</h2>
               </div>
-              <button onClick={() => setCartOpen(false)} className="grid h-9 w-9 place-items-center rounded-full bg-muted">
+              <button
+                type="button"
+                aria-label={t("ui.close")}
+                title={t("ui.close")}
+                onClick={() => setCartOpen(false)}
+                className="grid h-9 w-9 place-items-center rounded-full bg-muted"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -2192,6 +2268,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     <span className="text-foreground/60">{t("customer.total")}</span>
                     <strong className="font-1 text-2xl font-semibold">{formatRM(total)}</strong>
                   </div>
+                  {tableLoadFailed && (
+                    <p role="status" className="mb-3 text-center text-xs text-destructive">
+                      {t("customer.failedLoadTable")}
+                    </p>
+                  )}
                   <PetalButton variant="emerald" size="lg" disabled={submitting || cart.length === 0 || !tableInfo || submitCooldown || !!pendingCart} onClick={startConfirmation} className="w-full">
                     {submitCooldown ? t("customer.orderSent") : submitting ? t("customer.sending") : t("customer.sendOrder")}
                   </PetalButton>
@@ -2273,7 +2354,13 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     )}
                   </p>
                 </div>
-                <button onClick={() => setOptionSheetItem(null)} className="p-2 rounded-full hover:bg-muted transition shrink-0">
+                <button
+                  type="button"
+                  aria-label={t("ui.close")}
+                  title={t("ui.close")}
+                  onClick={() => setOptionSheetItem(null)}
+                  className="p-2 rounded-full hover:bg-muted transition shrink-0"
+                >
                   <X className="h-5 w-5" />
                 </button>
               </div>

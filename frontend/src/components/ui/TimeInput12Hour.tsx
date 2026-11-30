@@ -140,7 +140,7 @@ export const TimeInput12Hour = ({
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className="!h-auto !max-h-[calc(100dvh-2rem)] !w-[calc(100vw-2rem)] !max-w-sm gap-0 overflow-y-auto rounded-3xl border-border/70 bg-card p-0 shadow-2xl sm:rounded-3xl"
+          className="viewport-dialog-content !h-auto !w-[calc(100vw-2rem)] !max-w-sm gap-0 overflow-y-auto rounded-3xl border-border/70 bg-card p-0 shadow-2xl sm:rounded-3xl"
         >
           <DialogHeader className="px-6 pb-3 pt-6 text-left">
             <DialogTitle className="text-sm font-semibold tracking-wide text-muted-foreground">
@@ -211,7 +211,7 @@ export const TimeInput12Hour = ({
               <div
                 role="group"
                 aria-label={`${activeUnit === "hour" ? hourLabel : minuteLabel} clock selector`}
-                className="relative mx-auto my-5 aspect-square w-full max-w-[17rem] rounded-full border border-border/70 bg-muted/30 shadow-inner"
+                className="relative mx-auto my-5 aspect-square w-[min(17rem,calc(100vw-5rem))] max-w-full flex-none rounded-full border border-border/70 bg-muted/30 shadow-inner"
               >
                 <svg
                   aria-hidden="true"

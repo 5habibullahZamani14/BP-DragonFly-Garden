@@ -1,6 +1,6 @@
 /*
  * printerDiscoveryService.js — Cross-platform printer discovery and management
- * Supports Windows (PowerShell) and Linux (CUPS) with connection type detection
+ * Supports Windows (PowerShell) and macOS (CUPS) with connection type detection
  * Enhanced with mDNS/Bonjour, SNMP, and node-usb for robust discovery
  */
 
@@ -45,7 +45,7 @@ const printerDiscoveryService = {
    * Discover all available printers on the system with caching and debouncing
    * Returns array of printer objects with name, connection type, and status
    */
-  discoverPrinters: async () => {
+  discoverPrinters: async (platform = os.platform()) => {
     // Check cache first
     const now = Date.now();
     if (discoveryCache.timestamp > 0 && (now - discoveryCache.timestamp) < discoveryCache.ttl) {
@@ -62,13 +62,12 @@ const printerDiscoveryService = {
     discoveryInProgress = true;
     discoveryPromise = (async () => {
       try {
-        const platform = os.platform();
         console.log(`[discovery] Discovering installed print queues on platform: ${platform}`);
         let printers;
         if (platform === "win32") {
           printers = await printerDiscoveryService.discoverWindowsPrinters();
-        } else if (platform === "linux") {
-          printers = await printerDiscoveryService.discoverLinuxPrinters();
+        } else if (platform === "darwin") {
+          printers = await printerDiscoveryService.discoverCUPSPrinters(platform);
         } else {
           throw new Error(`Printer discovery is not supported on ${platform}.`);
         }
@@ -466,16 +465,9 @@ const printerDiscoveryService = {
   },
 
   /**
-   * Discover printers on Linux using CUPS
-   */
-  discoverLinuxPrinters: async () => {
-    return printerDiscoveryService.discoverCUPSPrinters();
-  },
-
-  /**
    * Discover printers using CUPS (lpstat)
    */
-  discoverCUPSPrinters: async () => {
+  discoverCUPSPrinters: async (platform = os.platform()) => {
     return new Promise((resolve, reject) => {
         const proc = spawn("lpstat", ["-p", "-v"], { shell: false });
         
@@ -503,7 +495,7 @@ const printerDiscoveryService = {
             return;
           }
           
-          const printers = printerDiscoveryService.parseLinuxPrinters(stdout);
+          const printers = printerDiscoveryService.parseCUPSPrinters(stdout, platform);
           finish(null, printers);
         });
         
@@ -514,215 +506,9 @@ const printerDiscoveryService = {
   },
 
   /**
-   * Discover USB printers on Linux by checking /dev/usb devices
+   * Parse CUPS printer output
    */
-  discoverLinuxUSBPrinters: async () => {
-    return new Promise((resolve) => {
-      const fs = require('fs');
-      const printers = [];
-      
-      // Check for common USB printer device paths
-      const usbPaths = [
-        '/dev/usb/lp0',
-        '/dev/usb/lp1',
-        '/dev/usb/lp2',
-        '/dev/lp0',
-        '/dev/lp1',
-        '/dev/lp2',
-        '/dev/usb',
-      ];
-      
-      for (const path of usbPaths) {
-        try {
-          if (fs.existsSync(path)) {
-            const stats = fs.statSync(path);
-            if (stats.isCharacterDevice() || stats.isBlockDevice()) {
-              printers.push({
-                name: path.split('/').pop(),
-                status: "online",
-                connectionType: "wire",
-                platform: "linux",
-                port: path,
-                discoveredBy: "USBDevice"
-              });
-            }
-          }
-        } catch (err) {
-          // Device might not be accessible, skip
-        }
-      }
-      
-      // Also try to detect via lsusb for thermal printers
-      const lsusbProc = spawn("lsusb", [], { shell: false });
-      let lsusbStdout = "";
-      
-      lsusbProc.stdout.on("data", (data) => lsusbStdout += data);
-      
-      const timeout = setTimeout(() => {
-        lsusbProc.kill();
-        resolve(printers);
-      }, 5000);
-      
-      lsusbProc.on("close", (code) => {
-        clearTimeout(timeout);
-        if (code === 0) {
-          const lines = lsusbStdout.split('\n');
-          for (const line of lines) {
-            if (line.toLowerCase().includes('print') || 
-                line.toLowerCase().includes('thermal') ||
-                line.toLowerCase().includes('pos')) {
-              // Extract device info from lsusb output
-              const match = line.match(/ID ([0-9a-f]{4}:[0-9a-f]{4})/);
-              if (match) {
-                const deviceId = match[1];
-                printers.push({
-                  name: `USB Printer ${deviceId}`,
-                  status: "online",
-                  connectionType: "wire",
-                  platform: "linux",
-                  port: `usb:${deviceId}`,
-                  discoveredBy: "LSUSB"
-                });
-              }
-            }
-          }
-        }
-        resolve(printers);
-      });
-      
-      lsusbProc.on("error", () => {
-        clearTimeout(timeout);
-        resolve(printers);
-      });
-    });
-  },
-
-  /**
-   * Discover Bluetooth printers on Linux
-   */
-  discoverLinuxBluetoothPrinters: async () => {
-    return new Promise((resolve) => {
-      const printers = [];
-      
-      // Try to use bluetoothctl to get paired devices
-      const btProc = spawn("bluetoothctl", ["paired-devices"], { shell: false });
-      let btStdout = "";
-      let btStderr = "";
-      
-      btProc.stdout.on("data", (data) => btStdout += data);
-      btProc.stderr.on("data", (data) => btStderr += data);
-      
-      const timeout = setTimeout(() => {
-        btProc.kill();
-        console.warn("[discovery] Bluetooth discovery timeout");
-        resolve(printers);
-      }, 8000); // 8 second timeout
-      
-      btProc.on("close", (code) => {
-        clearTimeout(timeout);
-        if (code === 0 && btStdout) {
-          const lines = btStdout.split('\n');
-          for (const line of lines) {
-            // Parse bluetoothctl output format: "Device XX:XX:XX:XX:XX:XX Device Name"
-            const match = line.match(/Device ([0-9A-F:]{17}) (.+)/);
-            if (match) {
-              const mac = match[1];
-              const name = match[2];
-              
-              // Check if it looks like a printer
-              const nameLower = name.toLowerCase();
-              if (nameLower.includes('print') || 
-                  nameLower.includes('thermal') ||
-                  nameLower.includes('pos') ||
-                  nameLower.includes('receipt')) {
-                printers.push({
-                  name: name,
-                  status: "online",
-                  connectionType: "bluetooth",
-                  platform: "linux",
-                  port: `bluetooth:${mac}`,
-                  discoveredBy: "BluetoothCTL"
-                });
-              }
-            }
-          }
-        } else {
-          // Fallback: try hcitool scan if bluetoothctl failed
-          printerDiscoveryService.discoverBluetoothViaHCITool().then(hciPrinters => {
-            resolve([...printers, ...hciPrinters]);
-          }).catch(() => resolve(printers));
-        }
-      });
-      
-      btProc.on("error", () => {
-        clearTimeout(timeout);
-        // Fallback to hcitool
-        printerDiscoveryService.discoverBluetoothViaHCITool().then(hciPrinters => {
-          resolve([...printers, ...hciPrinters]);
-        }).catch(() => resolve(printers));
-      });
-    });
-  },
-
-  /**
-   * Fallback Bluetooth discovery using hcitool
-   */
-  discoverBluetoothViaHCITool: async () => {
-    return new Promise((resolve) => {
-      const printers = [];
-      
-      const hcitoolProc = spawn("hcitool", ["scan"], { shell: false });
-      let hcitoolStdout = "";
-      
-      hcitoolProc.stdout.on("data", (data) => hcitoolStdout += data);
-      
-      const timeout = setTimeout(() => {
-        hcitoolProc.kill();
-        resolve(printers);
-      }, 5000);
-      
-      hcitoolProc.on("close", (code) => {
-        clearTimeout(timeout);
-        if (code === 0 && hcitoolStdout) {
-          const lines = hcitoolStdout.split('\n');
-          for (const line of lines) {
-            // Parse hcitool scan output format: "XX:XX:XX:XX:XX:XX Device Name"
-            const match = line.match(/([0-9A-F:]{17})\s+(.+)/);
-            if (match) {
-              const mac = match[1];
-              const name = match[2];
-              
-              const nameLower = name.toLowerCase();
-              if (nameLower.includes('print') || 
-                  nameLower.includes('thermal') ||
-                  nameLower.includes('pos') ||
-                  nameLower.includes('receipt')) {
-                printers.push({
-                  name: name,
-                  status: "online",
-                  connectionType: "bluetooth",
-                  platform: "linux",
-                  port: `bluetooth:${mac}`,
-                  discoveredBy: "HCITool"
-                });
-              }
-            }
-          }
-        }
-        resolve(printers);
-      });
-      
-      hcitoolProc.on("error", () => {
-        clearTimeout(timeout);
-        resolve(printers);
-      });
-    });
-  },
-
-  /**
-   * Parse Linux CUPS printer output
-   */
-  parseLinuxPrinters: (output) => {
+  parseCUPSPrinters: (output, platform = os.platform()) => {
     const printersByName = new Map();
     const lines = output.split(/\r?\n/);
     for (const line of lines) {
@@ -738,7 +524,7 @@ const printerDiscoveryService = {
           name,
           status,
           connectionType: "unknown",
-          platform: "linux",
+          platform,
           discoveredBy: "CUPS"
         });
         continue;
@@ -749,7 +535,7 @@ const printerDiscoveryService = {
         const printer = printersByName.get(deviceMatch[1]);
         if (printer) {
           printer.port = deviceMatch[2];
-          printer.connectionType = printerDiscoveryService.detectLinuxConnectionType(deviceMatch[2]);
+          printer.connectionType = printerDiscoveryService.detectCUPSConnectionType(deviceMatch[2]);
         }
       }
     }
@@ -791,9 +577,9 @@ const printerDiscoveryService = {
   },
 
   /**
-   * Detect connection type from Linux device URI
+   * Detect connection type from CUPS device URI
    */
-  detectLinuxConnectionType: (deviceUri) => {
+  detectCUPSConnectionType: (deviceUri) => {
     if (!deviceUri) return "unknown";
     
     const uriLower = deviceUri.toLowerCase();
@@ -922,31 +708,6 @@ const printerDiscoveryService = {
         console.error(`[testPrintWindows] Process error: ${err.message}`);
         reject(err);
       });
-    });
-  },
-
-  /**
-   * Test print on Linux
-   */
-  testPrintLinux: async (printerName, content) => {
-    return new Promise((resolve, reject) => {
-      const proc = spawn("lp", ["-d", printerName, "-"], { shell: false });
-      
-      proc.stdin.write(content);
-      proc.stdin.end();
-      
-      let stderr = "";
-      proc.stderr.on("data", (data) => stderr += data);
-      
-      proc.on("close", (code) => {
-        if (code === 0) {
-          resolve({ success: true, message: "Test print sent successfully" });
-        } else {
-          reject(new Error(`lp command failed: ${stderr}`));
-        }
-      });
-      
-      proc.on("error", (err) => reject(err));
     });
   },
 

@@ -27,9 +27,10 @@ self.addEventListener("fetch", (event) => {
       fetch(event.request)
         .then((response) => {
           if (!response.ok) return response;
-          return caches.open(CACHE_NAME)
-            .then((cache) => cache.put(event.request, response.clone()))
-            .then(() => response, () => response);
+          const cacheWrite = caches.open(CACHE_NAME)
+            .then((cache) => cache.put(event.request, response.clone()));
+          event.waitUntil(cacheWrite.catch(() => undefined));
+          return response;
         })
         .catch(() => caches.match(event.request).then((cachedResponse) =>
           cachedResponse || caches.match("/")
@@ -47,9 +48,10 @@ self.addEventListener("fetch", (event) => {
     fetch(event.request)
       .then((response) => {
         if (!response.ok) return response;
-        return caches.open(CACHE_NAME)
-          .then((cache) => cache.put(event.request, response.clone()))
-          .then(() => response, () => response);
+        const cacheWrite = caches.open(CACHE_NAME)
+          .then((cache) => cache.put(event.request, response.clone()));
+        event.waitUntil(cacheWrite.catch(() => undefined));
+        return response;
       })
       .catch(async () => (await caches.match(event.request)) || Response.error())
   );
