@@ -690,8 +690,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
         <div className="fixed inset-0 bg-red-600 z-[9999] pointer-events-none red-flash-overlay" />
       )}
       <div className="max-w-7xl mx-auto">
-        <div className="garden-toolbar flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 sm:mb-8 gap-3 sm:gap-4">
-          <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+        <div className="garden-toolbar flex flex-col items-start justify-between mb-4 gap-3 p-2 sm:mb-8 sm:flex-row sm:items-center sm:gap-4 sm:p-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
             <SettingsModal restrictLanguages={true} />
             {activeTab !== "overview" && (
               <Button variant="outline" size="icon" onClick={() => goToTab("overview")} className="rounded-full shadow-sm shrink-0">

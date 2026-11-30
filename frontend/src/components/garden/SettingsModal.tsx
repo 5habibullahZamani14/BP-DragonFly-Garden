@@ -127,7 +127,7 @@ export const SettingsModal = ({ restrictLanguages = false }: { restrictLanguages
     <Dialog>
       <DialogTrigger asChild>
         <button
-          className="grid h-10 w-10 place-items-center rounded-full bg-white/80 text-foreground/70 shadow-sm backdrop-blur transition-all hover:bg-white hover:shadow-md active:scale-95 border border-border/50"
+          className="garden-button grid h-10 w-10 place-items-center rounded-full bg-white/80 text-foreground/70 shadow-sm backdrop-blur transition-all hover:bg-white hover:shadow-md active:scale-95 border border-border/50"
           aria-label={t("settings.settingsButtonLabel")}
           id="settings-modal-trigger"
         >

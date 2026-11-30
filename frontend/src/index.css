@@ -1198,7 +1198,10 @@ body { overflow-wrap: anywhere; word-break: break-word; }
   padding: 1rem 1.5rem;
 }
 
-.garden-button {
+.garden-button,
+button:not(.garden-button) {
+  position: relative;
+  isolation: isolate;
   transform-style: preserve-3d;
   transition:
     transform 280ms var(--ease-spring),
@@ -1222,8 +1225,9 @@ body { overflow-wrap: anywhere; word-break: break-word; }
   pointer-events: none;
   transition: background-position 650ms var(--ease-out), opacity 260ms ease;
 }
-.garden-button:hover:not(:disabled):not([aria-disabled="true"]) {
-  transform: perspective(600px) translateY(-2px) rotateX(1deg);
+.garden-button:hover:not(:disabled):not([aria-disabled="true"]),
+button:not(.garden-button):hover:not(:disabled):not([aria-disabled="true"]) {
+  transform: perspective(600px) translateY(-1px) rotateX(0.5deg);
   box-shadow:
     0 1px 0 hsl(0 0% 100% / 0.3) inset,
     0 12px 22px -14px hsl(156 34% 10% / 0.55),
@@ -1233,8 +1237,9 @@ body { overflow-wrap: anywhere; word-break: break-word; }
   background-position: center, 0% center;
   opacity: 0.75;
 }
-.garden-button:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: perspective(600px) translateY(1px) scale(0.975) rotateX(-1deg);
+.garden-button:active:not(:disabled):not([aria-disabled="true"]),
+button:not(.garden-button):active:not(:disabled):not([aria-disabled="true"]) {
+  transform: perspective(600px) translateY(0.5px) scale(0.99) rotateX(-0.5deg);
   box-shadow:
     0 2px 6px hsl(156 34% 10% / 0.2) inset,
     0 1px 2px hsl(156 34% 10% / 0.12);
@@ -1245,7 +1250,9 @@ body { overflow-wrap: anywhere; word-break: break-word; }
   transition-duration: 90ms;
 }
 .garden-button:disabled,
-.garden-button[aria-disabled="true"] {
+button:not(.garden-button):disabled,
+.garden-button[aria-disabled="true"],
+button:not(.garden-button)[aria-disabled="true"] {
   filter: none;
   transform: none;
 }
@@ -1264,8 +1271,14 @@ body { overflow-wrap: anywhere; word-break: break-word; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .garden-button,
+  button:not(.garden-button) {
+    transition: none !important;
+  }
   .garden-button:hover:not(:disabled):not([aria-disabled="true"]),
-  .garden-button:active:not(:disabled):not([aria-disabled="true"]) {
+  .garden-button:active:not(:disabled):not([aria-disabled="true"]),
+  button:not(.garden-button):hover:not(:disabled):not([aria-disabled="true"]),
+  button:not(.garden-button):active:not(:disabled):not([aria-disabled="true"]) {
     transform: none !important;
     box-shadow: none !important;
     filter: none !important;

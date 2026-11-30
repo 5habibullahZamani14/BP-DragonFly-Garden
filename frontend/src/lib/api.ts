@@ -1161,13 +1161,13 @@ export const getManagerSession = async (): Promise<
   | { success: false }
 > => safeFetch("/management/auth/session");
 
-export const getPaymentCounterSession = async (): Promise<{
-  success: boolean;
-  employee: { id: string; name: string; department?: string; role?: string };
-}> => safeFetch<{
-  success: boolean;
-  employee: { id: string; name: string; department?: string; role?: string };
-}>("/management/employees/session");
+export const getPaymentCounterSession = async (): Promise<
+  | { success: true; employee: { id: string; name: string; department?: string; role?: string } }
+  | { success: false }
+> => safeFetch<
+  | { success: true; employee: { id: string; name: string; department?: string; role?: string } }
+  | { success: false }
+>("/management/employees/session");
 
 export const logoutManager = async (): Promise<void> => {
   await safeFetch("/management/auth/logout", { method: "POST" });

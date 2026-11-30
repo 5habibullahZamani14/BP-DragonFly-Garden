@@ -815,13 +815,13 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
         </div>
       )}
       <div className="max-w-7xl mx-auto">
-        <div className="garden-toolbar flex flex-col xl:flex-row items-start xl:items-center justify-between mb-4 gap-4">
-          <div className="flex items-center gap-4 min-w-0">
+        <div className="garden-toolbar flex flex-col items-start justify-between mb-4 gap-3 px-3 py-2 lg:flex-row lg:flex-nowrap lg:items-center lg:gap-2 xl:gap-4">
+          <div className="flex min-w-0 items-center gap-3 lg:shrink-0 xl:gap-4">
             <SettingsModal />
-            <h1 className="font-1 text-3xl font-bold text-foreground mr-2 min-w-0 truncate">{t("payment.title")}</h1>
+            <h1 className="font-1 min-w-0 truncate text-2xl font-bold text-foreground xl:text-3xl">{t("payment.title")}</h1>
           </div>
-          <div className="garden-tooltray flex w-full flex-wrap items-center justify-between gap-4 px-4 py-3 xl:w-auto xl:flex-1 xl:flex-nowrap">
-            <div className="flex min-w-0 shrink items-center gap-3">
+          <div className="garden-tooltray flex w-full flex-wrap items-center justify-between gap-3 px-3 py-2 lg:min-w-0 lg:flex-1 lg:flex-nowrap lg:gap-2 lg:px-3 xl:gap-4 xl:px-4 xl:py-3">
+            <div className="flex min-w-0 shrink items-center gap-2 xl:gap-3">
               <span className="text-sm font-semibold text-gray-800 min-w-0">
                 <LiveDateTime />
               </span>
@@ -835,10 +835,10 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                 {operationStatus === "outsideWorking" && t("payment.outsideWorking")}
               </Badge>
             </div>
-            <span className="shrink-0 border-l border-gray-300 pl-4 text-sm font-medium text-gray-700">
+            <span className="shrink-0 border-l border-gray-300 pl-2 text-xs font-medium text-gray-700 xl:pl-4 xl:text-sm">
               {t("payment.shift")}: <span className="text-green-700">{loggedInEmployee.name}</span>
             </span>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1 xl:gap-2">
               <Popover>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" size="icon" className="relative rounded-full hover:bg-white/80" title={t("payment.staffAssistance")}>

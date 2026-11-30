@@ -129,6 +129,12 @@ const authLimiter = rateLimit({
   message: "Too many authentication or password reset attempts from this IP. Please try again after 5 minutes."
 });
 
+const employeeLoginLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 20,
+  message: "Too many employee login attempts from this IP. Please try again after 5 minutes."
+});
+
 const verifyToken = (req, res, next) => {
   // Allow open routes that are needed before a manager login session exists.
   const openRoutes = new Set([
@@ -190,17 +196,24 @@ router.post("/auth/logout", requireManagerToken, async (req, res) => {
  * Validates an employee's credentials. Publicly accessible so cashiers can log in
  * without a manager session. Rate-limited to prevent brute-force.
  */
-router.post("/employees/verify", authLimiter, managementController.verifyEmployee);
-router.get("/employees/session", requirePaymentToken, (req, res) => {
-  res.json({
-    success: true,
-    employee: {
-      id: req.user.id,
-      name: req.user.name,
-      department: req.user.department,
-      role: req.user.role
-    }
-  });
+router.post("/employees/verify", employeeLoginLimiter, managementController.verifyEmployee);
+router.get("/employees/session", async (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const user = await verifyJwtToken(req, [ROLES.PAYMENT_COUNTER]);
+    return res.json({
+      success: true,
+      employee: {
+        id: user.id,
+        name: user.name,
+        department: user.department,
+        role: user.role
+      }
+    });
+  } catch (error) {
+    if (error.statusCode === 401) return res.json({ success: false });
+    return next(error);
+  }
 });
 router.post("/employees/logout", requirePaymentToken, async (req, res) => {
   const db = require("../database/db");
