@@ -20,8 +20,8 @@ $powerShellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\pow
 if (-not (Test-Path -LiteralPath $powerShellPath -PathType Leaf)) {
     throw "Windows PowerShell was not found at $powerShellPath."
 }
-$launcherScript = Join-Path $repositoryRoot 'Start the app in deployment form\Pc\Start-DragonFlyGarden.ps1'
-$statusServerScript = Join-Path $repositoryRoot 'Start the app in deployment form\Pc\Startup-Status-Server.cjs'
+$launcherScript = Join-Path $repositoryRoot 'Start the app in deployment form\Start-DragonFlyGarden.ps1'
+$statusServerScript = Join-Path $repositoryRoot 'Start the app in deployment form\Startup-Status-Server.cjs'
 if (-not (Test-Path -LiteralPath $statusServerScript -PathType Leaf)) {
     throw "Startup status helper not found: $statusServerScript"
 }
