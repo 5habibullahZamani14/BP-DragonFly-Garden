@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-for %%I in ("%~dp0..\..") do set "ROOT=%%~fI"
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 echo ========================================
 echo DragonFly Garden - Build & Install
 echo Deployment Mode - PC

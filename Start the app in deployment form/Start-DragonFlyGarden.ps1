@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $backendPath = Join-Path $repositoryRoot 'restaurant-system\backend'
 $frontendPath = Join-Path $repositoryRoot 'frontend'
 $logsPath = Join-Path $backendPath 'logs'
