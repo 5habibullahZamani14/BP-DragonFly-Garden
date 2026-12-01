@@ -17,9 +17,23 @@ import { AccessibilityProvider } from "./lib/useAccessibility";
 import App from "./App.tsx";
 import "./index.css";
 import "./i18n";
+import { reportCustomerStartup } from "./lib/startupDiagnostics";
 
-createRoot(document.getElementById("root")!).render(
+const rootElement = document.getElementById("root");
+if (!rootElement) throw new Error("Application root element is missing.");
+
+createRoot(rootElement).render(
   <AccessibilityProvider>
     <App />
   </AccessibilityProvider>
 );
+
+const query = new URLSearchParams(window.location.search);
+if (query.has("qr") || query.has("qr_code") || query.has("table") || query.get("view") === "customer") {
+  reportCustomerStartup({
+    stage: "app_start",
+    result: "started",
+    duration_ms: performance.now(),
+  });
+}
+document.dispatchEvent(new Event("dfg-app-ready"));

@@ -259,12 +259,14 @@ try {
 
     $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
     if (-not $nodeCommand) {
-        throw 'Node.js 20 LTS or newer is required. Install Node.js, then try again.'
+        throw 'Node.js 20.9 or newer is required. Install Node.js, then try again.'
     }
     $nodeVersion = (& $nodeCommand.Source --version).Trim()
-    $nodeMajor = [int](($nodeVersion -replace '^v', '').Split('.')[0])
-    if ($nodeMajor -lt 20) {
-        throw "Node.js 20 LTS or newer is required. Found $nodeVersion."
+    $nodeVersionParts = ($nodeVersion -replace '^v', '').Split('.')
+    $nodeMajor = [int]$nodeVersionParts[0]
+    $nodeMinor = [int]$nodeVersionParts[1]
+    if ($nodeMajor -lt 20 -or ($nodeMajor -eq 20 -and $nodeMinor -lt 9)) {
+        throw "Node.js 20.9 or newer is required. Found $nodeVersion."
     }
 
     $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue

@@ -10,7 +10,7 @@ For general Mac and toolchain preparation, see
 [02.1-MACOS_HOST_PREPARATION.md](02.1-MACOS_HOST_PREPARATION.md).
 
 - macOS on an Intel or Apple silicon Mac.
-- Node.js 20 or newer. Install the current macOS LTS package from
+- Node.js 20.9 or newer. Install the current macOS LTS package from
   [nodejs.org](https://nodejs.org/); use a Node version matching the Mac's architecture.
 - Git. Xcode Command Line Tools provide Git; install them with `xcode-select --install`
   if Git is unavailable.

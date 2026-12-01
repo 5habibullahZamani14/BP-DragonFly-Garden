@@ -80,7 +80,7 @@ React Router, WebSocket (native browser API).
 
 ## Running locally for development
 
-Use Node.js 20 or newer. Open two terminal windows.
+Use Node.js 20.9 or newer. Open two terminal windows.
 
 **Terminal 1 — Backend:**
 ```
@@ -152,7 +152,7 @@ non-loopback backend.
 
 ## Deployment on a Windows PC or laptop
 
-Install Node.js 20 or newer and create a machine-specific backend `.env` file. Use
+Install Node.js 20.9 or newer and create a machine-specific backend `.env` file. Use
 the Manager or Employee desktop shortcut for a no-console launch; customers enter by
 scanning their table's QR code. The manager batch launcher is also available at
 [`START_DRAGONFLY_GARDEN.bat`](./Start%20the%20app%20in%20deployment%20form/Pc/START_DRAGONFLY_GARDEN.bat).

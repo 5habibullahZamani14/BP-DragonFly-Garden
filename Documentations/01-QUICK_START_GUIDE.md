@@ -8,7 +8,7 @@ has already been installed, configured, and tested. For a new installation, use
 ## What you need
 
 - A configured Windows PC or Mac with the project installed.
-- Node.js 20 or newer.
+- Node.js 20.9 or newer.
 - A valid machine-specific backend `.env` containing a non-placeholder `JWT_SECRET`.
 - A receipt printer installed and tested by the operating system.
 - Manager login credentials. Do not put credentials in this document.

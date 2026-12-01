@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CustomerView } from "@/components/garden/CustomerView";
 import "@/i18n";
@@ -20,6 +20,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => mocks);
+vi.mock("@/lib/startupDiagnostics", () => ({
+  classifyStartupFailure: vi.fn(() => "unknown"),
+  reportCustomerStartup: vi.fn(),
+}));
 vi.mock("@/lib/useWebSocket", () => ({ useWebSocket: vi.fn() }));
 vi.mock("@/components/garden/SettingsModal", () => ({ SettingsModal: () => null }));
 vi.mock("@/components/garden/GardenAtmosphere", () => ({ DragonflyMark: () => null }));
@@ -67,5 +71,71 @@ describe("customer ordering startup", () => {
     }]);
 
     expect(await screen.findByText("Quick-to-load soup")).toBeInTheDocument();
+  });
+
+  it("offers an in-page retry after menu loading fails", async () => {
+    mocks.fetchMenu
+      .mockRejectedValueOnce(new Error("network unavailable"))
+      .mockResolvedValueOnce([{
+        id: 2,
+        name: "Recovered menu item",
+        description: "Loaded after retry",
+        price: 8,
+        category_id: 1,
+        category_name: "Mains",
+        image_url: null,
+        is_available: true,
+        is_popular: false,
+        is_promo: false,
+        promo_label: null,
+        promo_affects_price: false,
+        promo_discount_percent: null,
+        option_groups: [],
+      }]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"b".repeat(64)}`}
+        tableStorageKey={`table-${"b".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load the menu");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Recovered menu item")).toBeInTheDocument();
+  });
+
+  it("keeps table verification failures visible with an in-page retry", async () => {
+    mocks.fetchMenu.mockResolvedValue([]);
+    mocks.fetchTable
+      .mockRejectedValueOnce(new Error("network unavailable"))
+      .mockResolvedValueOnce({ id: 5, table_number: "5" });
+    mocks.fetchActiveOrdersForTable.mockResolvedValue([]);
+    mocks.fetchMyFeedback.mockResolvedValue([]);
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"c".repeat(64)}`}
+        tableStorageKey={`table-${"c".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't connect this table");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Couldn't connect this table")).not.toBeInTheDocument();
+    });
+    expect(mocks.fetchTable).toHaveBeenCalledTimes(2);
   });
 });

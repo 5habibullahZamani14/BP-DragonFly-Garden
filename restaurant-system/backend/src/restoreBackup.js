@@ -1,7 +1,9 @@
 require("dotenv").config();
 const fs = require("fs");
 const path = require("path");
-const AWS = require("aws-sdk");
+const { GetObjectCommand, ListObjectsV2Command } = require("@aws-sdk/client-s3");
+const { pipeline } = require("node:stream/promises");
+const { createB2S3Client } = require("./services/b2S3Client");
 
 /*
  * restoreBackup.js
@@ -19,17 +21,11 @@ const restoreLatestBackup = async () => {
   }
 
   console.log("🔄 Connecting to Backblaze B2...");
-  const ep = new AWS.Endpoint(process.env.B2_ENDPOINT);
-  const s3 = new AWS.S3({
-    endpoint: ep,
-    accessKeyId: process.env.B2_KEY_ID,
-    secretAccessKey: process.env.B2_APPLICATION_KEY,
-  });
-
   try {
+    const s3 = createB2S3Client();
     // 1. Fetch list of backups from the bucket
     console.log(`📂 Scanning bucket '${process.env.B2_BUCKET_NAME}' for backups...`);
-    const data = await s3.listObjectsV2({ Bucket: process.env.B2_BUCKET_NAME }).promise();
+    const data = await s3.send(new ListObjectsV2Command({ Bucket: process.env.B2_BUCKET_NAME }));
     
     if (!data.Contents || data.Contents.length === 0) {
       console.error("❌ No backup files found in the bucket.");
@@ -53,24 +49,15 @@ const restoreLatestBackup = async () => {
     }
 
     console.log(`⬇️  Downloading database from cloud...`);
-    const file = fs.createWriteStream(dbPath);
-    
-    const stream = s3.getObject({
+    const { Body } = await s3.send(new GetObjectCommand({
       Bucket: process.env.B2_BUCKET_NAME,
       Key: latestBackupKey
-    }).createReadStream();
-    
-    stream.pipe(file);
-    
-    file.on('finish', () => {
-      console.log("🎉 Restore complete! You can now restart your Node.js server.");
-      process.exit(0);
-    });
-
-    stream.on('error', (err) => {
-      console.error("❌ Failed to download backup:", err.message);
-      process.exit(1);
-    });
+    }));
+    if (!Body) throw new Error("Cloud backup download returned no file data.");
+    const file = fs.createWriteStream(dbPath, { mode: 0o600 });
+    await pipeline(Body, file);
+    console.log("🎉 Restore complete! You can now restart your Node.js server.");
+    process.exit(0);
 
   } catch (error) {
     console.error("❌ Error connecting to Backblaze:", error.message);

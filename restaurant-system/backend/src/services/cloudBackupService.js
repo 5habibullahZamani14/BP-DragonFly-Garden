@@ -2,6 +2,14 @@ const fs = require("fs");
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 require("dotenv").config({ path: path.resolve(__dirname, "../../.env.local"), override: true });
+const { pipeline } = require("node:stream/promises");
+const {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+} = require("@aws-sdk/client-s3");
+const { Upload } = require("@aws-sdk/lib-storage");
+const { createB2S3Client } = require("./b2S3Client");
 
 /*
  * cloudBackupService.js
@@ -16,23 +24,12 @@ require("dotenv").config({ path: path.resolve(__dirname, "../../.env.local"), ov
  * Updated with circuit breaker pattern for resilience.
  */
 
-const AWS = require("aws-sdk");
 const crypto = require("crypto");
 const { spawnSync } = require("child_process");
 const { withCircuitBreaker } = require("./circuitBreaker");
 
 const createS3Client = () => {
-  if (!process.env.B2_KEY_ID || !process.env.B2_APPLICATION_KEY || !process.env.B2_ENDPOINT || !process.env.B2_BUCKET_NAME) {
-    throw new Error("Backblaze cloud backup is not configured. Missing B2 credentials.");
-  }
-
-  const endpoint = new AWS.Endpoint(process.env.B2_ENDPOINT);
-  return new AWS.S3({
-    endpoint,
-    accessKeyId: process.env.B2_KEY_ID,
-    secretAccessKey: process.env.B2_APPLICATION_KEY,
-    s3ForcePathStyle: true,
-  });
+  return createB2S3Client();
 };
 
 const ensurePrivateDirectory = (directoryPath) => {
@@ -58,11 +55,14 @@ const _uploadToCloud = async (filePath) => {
 
   const s3 = createS3Client();
   console.log(`[Cloud Backup] Authenticating with secure cloud provider...`);
-  await s3.upload({
-    Bucket: process.env.B2_BUCKET_NAME,
-    Key: path.basename(filePath),
-    Body: fs.createReadStream(filePath),
-  }).promise();
+  await new Upload({
+    client: s3,
+    params: {
+      Bucket: process.env.B2_BUCKET_NAME,
+      Key: path.basename(filePath),
+      Body: fs.createReadStream(filePath),
+    },
+  }).done();
   console.log(`[Cloud Backup] Successfully uploaded ${path.basename(filePath)} to secure cloud storage.`);
   return true;
 };
@@ -129,9 +129,10 @@ const decryptFile = (inputPath, outputPath, base64Key) => {
 
 const listCloudBackups = async () => {
   const s3 = createS3Client();
-  const data = await s3
-    .listObjectsV2({ Bucket: process.env.B2_BUCKET_NAME, Prefix: "" })
-    .promise();
+  const data = await s3.send(new ListObjectsV2Command({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Prefix: "",
+  }));
 
   if (!data.Contents) return [];
 
@@ -148,16 +149,13 @@ const listCloudBackups = async () => {
 const downloadCloudBackup = async (key, destinationPath) => {
   const s3 = createS3Client();
   ensurePrivateDirectory(path.dirname(destinationPath));
-  return new Promise((resolve, reject) => {
-    const readStream = s3.getObject({ Bucket: process.env.B2_BUCKET_NAME, Key: key }).createReadStream();
-    const writeStream = fs.createWriteStream(destinationPath, { mode: 0o600 });
-
-    readStream.on("error", reject);
-    writeStream.on("error", reject);
-    writeStream.on("finish", resolve);
-
-    readStream.pipe(writeStream);
-  });
+  const { Body } = await s3.send(new GetObjectCommand({
+    Bucket: process.env.B2_BUCKET_NAME,
+    Key: key,
+  }));
+  if (!Body) throw new Error("Cloud backup download returned no file data.");
+  await pipeline(Body, fs.createWriteStream(destinationPath, { mode: 0o600 }));
+  if (process.platform !== "win32") fs.chmodSync(destinationPath, 0o600);
 };
 
 const createLocalBackupOnly = async (backupDir) => {
@@ -255,11 +253,11 @@ const pruneExpiredCloudBackups = async (s3Client, now = Date.now()) => {
   const backups = [];
   let continuationToken;
   do {
-    const page = await s3.listObjectsV2({
+    const page = await s3.send(new ListObjectsV2Command({
       Bucket: bucket,
       Prefix: "full_backup_",
       ContinuationToken: continuationToken,
-    }).promise();
+    }));
     backups.push(...(page.Contents || []).filter((item) =>
       item.Key &&
       item.Key.startsWith("full_backup_") &&
@@ -280,10 +278,10 @@ const pruneExpiredCloudBackups = async (s3Client, now = Date.now()) => {
     .map((item) => ({ Key: item.Key }));
 
   for (let index = 0; index < expiredKeys.length; index += 1000) {
-    const response = await s3.deleteObjects({
+    const response = await s3.send(new DeleteObjectsCommand({
       Bucket: bucket,
       Delete: { Objects: expiredKeys.slice(index, index + 1000), Quiet: true },
-    }).promise();
+    }));
     if (response.Errors?.length) {
       throw new Error(`Cloud backup retention failed to delete ${response.Errors.length} expired object(s).`);
     }
@@ -395,7 +393,10 @@ const cleanupOldBackups = (backupDir) => {
 const getLatestRemoteBackupTime = async () => {
   try {
     const s3 = createS3Client();
-    const res = await s3.listObjectsV2({ Bucket: process.env.B2_BUCKET_NAME, Prefix: "full_backup_" }).promise();
+    const res = await s3.send(new ListObjectsV2Command({
+      Bucket: process.env.B2_BUCKET_NAME,
+      Prefix: "full_backup_",
+    }));
     if (!res.Contents || res.Contents.length === 0) return 0;
     const latest = res.Contents.reduce((acc, cur) => {
       const t = cur.LastModified ? new Date(cur.LastModified).getTime() : 0;

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { DeleteObjectsCommand, ListObjectsV2Command } = require("@aws-sdk/client-s3");
 const { createLocalBackupOnly, pruneExpiredCloudBackups } = require("./cloudBackupService");
 
 const originalRetentionDays = process.env.B2_BACKUP_RETENTION_DAYS;
@@ -22,9 +23,10 @@ test("cloud retention is disabled unless an explicit period is configured", asyn
   delete process.env.B2_BACKUP_RETENTION_DAYS;
   let listCalls = 0;
   const s3 = {
-    listObjectsV2() {
+    async send(command) {
+      assert.ok(command instanceof ListObjectsV2Command);
       listCalls += 1;
-      return { promise: async () => ({ Contents: [] }) };
+      return { Contents: [] };
     },
   };
 
@@ -37,25 +39,27 @@ test("cloud retention deletes expired backups but preserves the newest backup", 
   process.env.B2_BUCKET_NAME = "test-backups";
   const now = Date.parse("2026-11-26T00:00:00.000Z");
   const deletedRequests = [];
+  let listCalls = 0;
   const s3 = {
-    listObjectsV2() {
-      return {
-        promise: async () => ({
+    async send(command) {
+      if (command instanceof ListObjectsV2Command) {
+        listCalls += 1;
+        return {
           Contents: [
             { Key: "full_backup_old.tar.gz.enc", LastModified: new Date(now - 20 * 86400000) },
             { Key: "full_backup_latest.tar.gz.enc", LastModified: new Date(now - 2 * 86400000) },
             { Key: "notes.tar.gz.enc", LastModified: new Date(now - 30 * 86400000) },
           ],
-        }),
-      };
-    },
-    deleteObjects(request) {
-      deletedRequests.push(request);
-      return { promise: async () => ({ Errors: [] }) };
+        };
+      }
+      assert.ok(command instanceof DeleteObjectsCommand);
+      deletedRequests.push(command.input);
+      return { Errors: [] };
     },
   };
 
   assert.equal(await pruneExpiredCloudBackups(s3, now), 1);
+  assert.equal(listCalls, 1);
   assert.deepEqual(deletedRequests, [{
     Bucket: "test-backups",
     Delete: {
@@ -69,9 +73,10 @@ test("cloud retention rejects invalid policy values before listing objects", asy
   process.env.B2_BACKUP_RETENTION_DAYS = "0";
   let listCalls = 0;
   const s3 = {
-    listObjectsV2() {
+    async send(command) {
+      assert.ok(command instanceof ListObjectsV2Command);
       listCalls += 1;
-      return { promise: async () => ({ Contents: [] }) };
+      return { Contents: [] };
     },
   };
 

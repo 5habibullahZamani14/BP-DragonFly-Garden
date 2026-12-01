@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => ({
       '/tables': 'http://127.0.0.1:5000',
       '/payments': 'http://127.0.0.1:5000',
       '/management': 'http://127.0.0.1:5000',
+      '/diagnostics': 'http://127.0.0.1:5000',
       '/health': 'http://127.0.0.1:5000',
       '/menu-images': 'http://127.0.0.1:5000'
     }

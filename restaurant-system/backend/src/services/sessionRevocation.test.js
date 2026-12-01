@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const sqlite3 = require("sqlite3").verbose();
-const { revokeStoredSession } = require("./sessionRevocation");
+const { revokeStoredEmployeeSession, revokeStoredSession } = require("./sessionRevocation");
 
 const createDatabase = () =>
   new Promise((resolve, reject) => {
@@ -50,6 +50,24 @@ test("logout revokes and reports only its matching session", async () => {
   });
 
   assert.equal(await revokeStoredSession(db, "payment_counter_session", "current-session"), true);
+  assert.equal(await readStoredValue(db, "payment_counter_session"), null);
+  await new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve()));
+});
+
+test("archiving an employee revokes only that employee's payment-counter session", async () => {
+  const db = await createDatabase();
+  const activeSession = JSON.stringify({ sessionId: "current-session", employee_id: "EMP-42" });
+  await new Promise((resolve, reject) => {
+    db.run(
+      "INSERT INTO restaurant_settings (key, value) VALUES (?, ?)",
+      ["payment_counter_session", activeSession],
+      (error) => error ? reject(error) : resolve(),
+    );
+  });
+
+  assert.equal(await revokeStoredEmployeeSession(db, "EMP-17"), false);
+  assert.equal(await readStoredValue(db, "payment_counter_session"), activeSession);
+  assert.equal(await revokeStoredEmployeeSession(db, "EMP-42"), true);
   assert.equal(await readStoredValue(db, "payment_counter_session"), null);
   await new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve()));
 });

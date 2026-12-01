@@ -74,6 +74,7 @@ import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { SettingsModal } from "./SettingsModal";
 import { useTranslation } from "react-i18next";
+import { classifyStartupFailure, reportCustomerStartup } from "@/lib/startupDiagnostics";
 
 const formatRM = (v: number) => `RM ${(Number(v) || 0).toFixed(2)}`;
 const CUSTOMER_BOOTSTRAP_TIMEOUT_MS = 10000;
@@ -177,6 +178,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const [menuLoadFailed, setMenuLoadFailed] = useState(false);
   const [tableLoadFailed, setTableLoadFailed] = useState(false);
   const [connectionRefreshVersion, setConnectionRefreshVersion] = useState(0);
+  const [startupRetryVersion, setStartupRetryVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   // Active orders (in queue / preparing / ready-but-not-yet-viewed-and-cleared)
   const [orders, setOrders] = useState<Order[]>([]);
@@ -213,6 +215,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const confirmIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingCartRef = useRef<CartLine[] | null>(null); // ref-backed copy of pendingCart — avoids stale closure
   const hasLoadedCustomerDataRef = useRef(false);
+  const startupAttemptRef = useRef(0);
 
   // ── Confirmation countdown (5 s before order actually sent) ────────────
   const [pendingCart, setPendingCart] = useState<CartLine[] | null>(null);
@@ -352,7 +355,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   // Show the menu as soon as its data arrives; table and display extras load independently.
   useEffect(() => {
     let alive = true;
+    const startedAt = performance.now();
+    const attempt = Math.min(10, startupAttemptRef.current + 1);
+    startupAttemptRef.current = attempt;
     if (!hasLoadedCustomerDataRef.current) setLoading(true);
+    setMenuLoadFailed(false);
+    setTableLoadFailed(false);
 
     const loadDisplayExtras = () => {
       void fetchPublicSettings()
@@ -382,6 +390,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     void fetchMenu(false, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
       .then((items) => {
         if (!alive) return;
+        reportCustomerStartup({
+          stage: "menu",
+          result: "success",
+          duration_ms: performance.now() - startedAt,
+          attempt,
+        });
         setMenu(items);
         setMenuLoadFailed(false);
         hasLoadedCustomerDataRef.current = true;
@@ -389,6 +403,13 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       })
       .catch((error) => {
         if (!alive) return;
+        reportCustomerStartup({
+          stage: "menu",
+          result: "failure",
+          failure_kind: classifyStartupFailure(error),
+          duration_ms: performance.now() - startedAt,
+          attempt,
+        });
         safeConsoleError("Failed to load customer menu", error);
         if (!hasLoadedCustomerDataRef.current) setMenuLoadFailed(true);
         notify("error", translateRef.current("customer.failedLoadMenu"));
@@ -400,6 +421,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     void fetchTable(qrCode, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
       .then((table) => {
         if (!alive) return;
+        reportCustomerStartup({
+          stage: "table",
+          result: "success",
+          duration_ms: performance.now() - startedAt,
+          attempt,
+        });
         setTableLoadFailed(false);
         const stableStorageKey = `table-${table.id}`;
         if (customerStorageKeyRef.current !== stableStorageKey) {
@@ -427,13 +454,20 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       })
       .catch((error) => {
         if (!alive) return;
+        reportCustomerStartup({
+          stage: "table",
+          result: "failure",
+          failure_kind: classifyStartupFailure(error),
+          duration_ms: performance.now() - startedAt,
+          attempt,
+        });
         setTableLoadFailed(true);
         safeConsoleError("Failed to load customer table", error);
         notify("error", translateRef.current("customer.failedLoadTable"));
       });
 
     return () => { alive = false; };
-  }, [notify, qrCode, connectionRefreshVersion]);
+  }, [notify, qrCode, connectionRefreshVersion, startupRetryVersion]);
 
   // Persist cart / history / celebratedIds to sessionStorage
   useEffect(() => { sessionStorage.setItem(`dfg_cart_${customerStorageKey}`, JSON.stringify(cart)); }, [cart, customerStorageKey]);
@@ -977,6 +1011,19 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       <div className="min-w-0 flex-1 h-full relative flex flex-col bg-background/50">
         <main id="main-scroll" className={`min-w-0 flex-1 overflow-y-auto relative no-scrollbar ${cart.length > 0 && !cartOpen && tab !== "orders" && tab !== "feedback" ? "pb-40" : "pb-8"}`}>
 
+      {tableLoadFailed && !cartOpen && (
+        <div role="alert" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:mx-5">
+          <p>{t("customer.failedLoadTable")}</p>
+          <button
+            type="button"
+            onClick={() => setStartupRetryVersion((version) => version + 1)}
+            className="shrink-0 rounded-full border border-current px-4 py-2 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            {t("customer.retry", "Try again")}
+          </button>
+        </div>
+      )}
+
       {/* ══ 8-SECOND CONFIRMATION OVERLAY ═════════════════════════════════ */}
 
 
@@ -1490,13 +1537,23 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
         {loading ? (
           <div className="space-y-4">
+            <p role="status" aria-live="polite" className="py-2 text-center text-sm font-medium text-foreground/60">
+              {t("customer.loadingMenu", "Loading menu…")}
+            </p>
             {[...Array(6)].map((_, i) => (
               <MenuItemSkeleton key={i} />
             ))}
           </div>
         ) : menuLoadFailed ? (
-          <div className="rounded-3xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
+          <div role="alert" className="rounded-3xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
             <p className="font-medium text-foreground/70">{t("customer.failedLoadMenu")}</p>
+            <button
+              type="button"
+              onClick={() => setStartupRetryVersion((version) => version + 1)}
+              className="mt-4 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              {t("customer.retry", "Try again")}
+            </button>
           </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-border bg-card/50 px-6 py-12 text-center">
@@ -2268,10 +2325,22 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     <span className="text-foreground/60">{t("customer.total")}</span>
                     <strong className="font-1 text-2xl font-semibold">{formatRM(total)}</strong>
                   </div>
-                  {tableLoadFailed && (
-                    <p role="status" className="mb-3 text-center text-xs text-destructive">
-                      {t("customer.failedLoadTable")}
+                  {!tableInfo && !tableLoadFailed && (
+                    <p role="status" aria-live="polite" className="mb-3 text-center text-xs text-foreground/60">
+                      {t("customer.checkingTable", "Checking this table before ordering…")}
                     </p>
+                  )}
+                  {tableLoadFailed && (
+                    <div role="alert" className="mb-3 text-center text-xs text-destructive">
+                      <p>{t("customer.failedLoadTable")}</p>
+                      <button
+                        type="button"
+                        onClick={() => setStartupRetryVersion((version) => version + 1)}
+                        className="mt-2 rounded-full border border-current px-4 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                      >
+                        {t("customer.retry", "Try again")}
+                      </button>
+                    </div>
                   )}
                   <PetalButton variant="emerald" size="lg" disabled={submitting || cart.length === 0 || !tableInfo || submitCooldown || !!pendingCart} onClick={startConfirmation} className="w-full">
                     {submitCooldown ? t("customer.orderSent") : submitting ? t("customer.sending") : t("customer.sendOrder")}

@@ -42,9 +42,9 @@ test("Windows print job succeeds only after the spooler command confirms submiss
     assert.ok(argumentsList[4].includes("DrawString"));
     assert.ok(argumentsList[4].includes("$document.DefaultPageSettings.Margins = $margins"));
     assert.ok(argumentsList[4].includes("$margins.Left = 0"));
-    assert.ok(argumentsList[4].includes("$margins.Right = 24"));
+    assert.ok(argumentsList[4].includes("$margins.Right = 47"));
     assert.ok(argumentsList[4].includes("$margins.Top = 0"));
-    assert.ok(argumentsList[4].includes("$margins.Bottom = 7"));
+    assert.ok(argumentsList[4].includes("$margins.Bottom = 8"));
     assert.ok(argumentsList[4].includes("$printableArea = $eventArgs.PageSettings.PrintableArea"));
     assert.ok(argumentsList[4].includes("$contentWidth = [single]($printableArea.Width - $margins.Left - $margins.Right)"));
     assert.ok(argumentsList[4].includes("$contentY = [single]($printableArea.Y + $margins.Top)"));

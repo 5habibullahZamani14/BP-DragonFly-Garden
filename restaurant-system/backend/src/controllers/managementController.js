@@ -54,6 +54,7 @@ const {
   hashManagerPassword,
   verifyManagerCredentials,
 } = require("../utils/managerPassword");
+const { revokeStoredEmployeeSession } = require("../services/sessionRevocation");
 
 const redactUpdateError = (value) => redactText(value)
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1[REDACTED]@");
@@ -960,6 +961,9 @@ const updateEmployee = async (req, res, next) => {
       [name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info, is_archived, id]
     );
     const employee = await get("SELECT * FROM employees WHERE id = ?", [id]);
+    if (Number(employee?.is_archived) === 1) {
+      await revokeStoredEmployeeSession(db, employee.employee_id);
+    }
     await createLog("EMPLOYEE", "UPDATE", req.user?.id, req.user?.name, employee.employee_id, employee.name, employee);
     
     // Emit WebSocket event for employee update
