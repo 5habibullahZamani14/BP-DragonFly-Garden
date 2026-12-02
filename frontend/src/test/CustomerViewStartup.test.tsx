@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CustomerView } from "@/components/garden/CustomerView";
 import "@/i18n";
@@ -137,5 +137,50 @@ describe("customer ordering startup", () => {
       expect(screen.queryByText("Couldn't connect this table")).not.toBeInTheDocument();
     });
     expect(mocks.fetchTable).toHaveBeenCalledTimes(2);
+  });
+
+  it("adds recommended items and shows their combined cart quantity on item cards", async () => {
+    mocks.fetchMenu.mockResolvedValue([{
+      id: 3,
+      name: "Ah Ma Curry",
+      description: "A test menu item",
+      price: 8,
+      category_id: 1,
+      category_name: "Mains",
+      image_url: "/ah-ma-curry.jpg",
+      is_available: true,
+      is_popular: false,
+      is_promo: false,
+      promo_label: null,
+      promo_affects_price: false,
+      promo_discount_percent: null,
+      option_groups: [],
+    }]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"d".repeat(64)}`}
+        tableStorageKey={`table-${"d".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    const recommendedCardHeading = (await screen.findAllByRole("heading", { name: "Ah Ma Curry" }))[0];
+    const recommendedCard = recommendedCardHeading.closest("article");
+    if (!recommendedCard) throw new Error("Recommended menu card was not rendered.");
+
+    const addButton = within(recommendedCard).getByRole("button", { name: "Add Ah Ma Curry" });
+    fireEvent.click(addButton);
+    fireEvent.click(addButton);
+    fireEvent.click(addButton);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole("status", { name: "3 in cart" })).toHaveLength(2);
+    });
+    expect(within(recommendedCard).getByRole("status", { name: "3 in cart" })).toHaveTextContent("3");
   });
 });

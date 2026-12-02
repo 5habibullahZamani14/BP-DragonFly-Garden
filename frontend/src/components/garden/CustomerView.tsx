@@ -684,9 +684,27 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const recommended = useMemo(() => menu.filter((i) => i.image_url).slice(0, 6), [menu]);
   const cartCount = cart.reduce((n, c) => n + c.quantity, 0);
   const total = cart.reduce((s, c) => s + c.price * c.quantity, 0);
-  const selectedMenuItemCartCount = selectedMenuItem
-    ? cart.reduce((count, line) => line.id === selectedMenuItem.id ? count + line.quantity : count, 0)
-    : 0;
+  const cartQuantitiesByItemId = useMemo(() => {
+    const quantities = new Map<number, number>();
+    for (const line of cart) {
+      quantities.set(line.id, (quantities.get(line.id) ?? 0) + line.quantity);
+    }
+    return quantities;
+  }, [cart]);
+  const getCartQuantity = (itemId: number) => cartQuantitiesByItemId.get(itemId) ?? 0;
+  const renderCartQuantityBadge = (itemId: number) => {
+    const quantity = getCartQuantity(itemId);
+    return quantity > 0 ? (
+      <span
+        role="status"
+        aria-label={`${quantity} in cart`}
+        className="absolute right-2 top-2 z-30 grid h-7 min-w-7 place-items-center rounded-full bg-primary px-2 text-xs font-extrabold text-primary-foreground shadow-lg ring-2 ring-card"
+      >
+        {quantity}
+      </span>
+    ) : null;
+  };
+  const selectedMenuItemCartCount = selectedMenuItem ? getCartQuantity(selectedMenuItem.id) : 0;
 
   // Build a cartKey from item id + sorted selected option ids
   const buildCartKey = (itemId: number, opts: SelectedOption[]) =>
@@ -1379,6 +1397,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               {spotlight.image_url && (
                 <div className="relative h-20 w-20 sm:h-28 sm:w-28 shrink-0 rounded-2xl ring-2 ring-accent/60 shadow-2xl">
                   <img src={spotlight.image_url} alt={spotlight.name} className="h-full w-full object-cover rounded-2xl" />
+                  {renderCartQuantityBadge(spotlight.id)}
                 </div>
               )}
               <div className="min-w-0 flex-1">
@@ -1434,6 +1453,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 className="snap-start relative flex w-[88%] sm:w-[78%] shrink-0 rounded-[22px] text-primary-foreground shadow-[var(--shadow-pop)]"
                 style={{ background: "var(--gradient-berry)" }}
               >
+                {renderCartQuantityBadge(p.id)}
                 {/* winged accent removed per request */}
                 {p.image_url && (
                   <img src={p.image_url} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full rounded-[22px] object-cover opacity-50 mix-blend-overlay" />
@@ -1492,30 +1512,35 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 <div className="relative aspect-[4/3] overflow-hidden rounded-t-[20px]">
                   <img src={item.image_url ?? undefined} alt={item.name} loading="lazy"
                     className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110" />
+                  {renderCartQuantityBadge(item.id)}
                   {item.is_popular && (
                     <span className="absolute left-2 top-2 inline-flex items-center gap-0.5 rounded-md bg-accent px-1.5 py-0.5 text-[0.58rem] font-extrabold uppercase text-accent-foreground shadow">
                       <Star className="h-2.5 w-2.5 fill-current" /> {t("customer.top")}
                     </span>
                   )}
-                  <button
-                    onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
-                    className="absolute bottom-2 right-2 grid h-8 w-8 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition active:scale-90"
-                    aria-label={t("customer.add")}
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
                 </div>
-                <div className="p-2.5">
+                <div className="flex flex-1 flex-col p-2.5">
                   <h3 className="font-1 text-sm font-semibold leading-tight line-clamp-1">{item.name}</h3>
                   <p className="mt-0.5 text-[0.65rem] text-foreground/50 line-clamp-1">{categoryLabel(item.category_name)}</p>
-                  {item.is_promo && item.promo_affects_price && item.promo_discount_percent ? (
-                    <div className="flex flex-col text-start mt-1">
-                      <span className="text-[0.7rem] text-foreground/45 line-through leading-none">{formatRM(item.price)}</span>
-                      <span className="font-1 text-base font-bold text-rose-600 dark:text-rose-400 leading-tight">{formatRM(getMenuItemPrice(item))}</span>
-                    </div>
-                  ) : (
-                    <p className="mt-1 font-1 text-base font-bold text-primary">{formatRM(item.price)}</p>
-                  )}
+                  <div className="mt-1 flex items-end justify-between gap-2">
+                    {item.is_promo && item.promo_affects_price && item.promo_discount_percent ? (
+                      <div className="flex min-w-0 flex-col text-start">
+                        <span className="text-[0.7rem] text-foreground/45 line-through leading-none">{formatRM(item.price)}</span>
+                        <span className="font-1 text-base font-bold text-rose-600 dark:text-rose-400 leading-tight">{formatRM(getMenuItemPrice(item))}</span>
+                      </div>
+                    ) : (
+                      <p className="font-1 text-base font-bold text-primary">{formatRM(item.price)}</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={item.is_sold_out}
+                      onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition active:scale-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-foreground/40"
+                      aria-label={`${t("customer.add")} ${item.name}`}
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
@@ -1600,6 +1625,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${item.is_sold_out ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2 flex flex-row' : item.card_size === 'extra_large' ? 'col-span-full flex flex-row' : 'flex gap-3'}`}
                           style={{ animation: `fade-up 0.5s var(--ease-out) ${Math.min(idx * 30, 400)}ms both` }}
                         >
+                          {renderCartQuantityBadge(item.id)}
                           {patternImage && (
                             <div className="absolute inset-0 z-0 pointer-events-none">
                               <img
@@ -1761,6 +1787,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${item.is_sold_out ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2' : item.card_size === 'extra_large' ? 'md:col-span-2 lg:col-span-2 xl:col-span-2' : ''} ${item.card_size === 'extra_large' ? 'flex flex-col sm:flex-row sm:gap-4' : 'flex gap-3'}`}
                 style={{ animation: `fade-up 0.5s var(--ease-out) ${Math.min(idx * 30, 400)}ms both` }}
               >
+                {renderCartQuantityBadge(item.id)}
                 {patternImage && (
                   <div className="absolute inset-0 z-0 pointer-events-none">
                     <img
@@ -1919,7 +1946,10 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
           <div className="grid gap-6 lg:grid-cols-[1.3fr_0.9fr]">
             <div className="space-y-4">
               {selectedMenuItem?.image_url ? (
-                <img src={selectedMenuItem.image_url} alt={selectedMenuItem.name} className="h-72 w-full rounded-3xl object-cover" />
+                <div className="relative">
+                  <img src={selectedMenuItem.image_url} alt={selectedMenuItem.name} className="h-72 w-full rounded-3xl object-cover" />
+                  {renderCartQuantityBadge(selectedMenuItem.id)}
+                </div>
               ) : (
                 <div className="flex h-72 items-center justify-center rounded-3xl bg-primary/10">
                   <Leaf className="h-14 w-14 text-leaf/60" />
@@ -2294,6 +2324,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                         ) : (
                           <div className="w-full h-full flex items-center justify-center bg-primary/5 text-primary/30"><Leaf className="h-6 w-6"/></div>
                         )}
+                        {renderCartQuantityBadge(rec.id)}
                         {!rec.is_fallback && (
                           <div className="absolute top-1 left-1 bg-white/90 backdrop-blur rounded text-[0.55rem] font-bold px-1 py-0.5 text-accent-foreground shadow-sm">
                             {t("customer.oftenBoughtTogether")}
