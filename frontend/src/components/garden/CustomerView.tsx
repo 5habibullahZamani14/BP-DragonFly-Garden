@@ -55,6 +55,7 @@ import {
   fetchPublicSettings,
   fetchCategories,
   placeOrder,
+  requestLargeOrderApproval,
   refreshOrder,
   fetchActiveOrdersForTable,
   customerArchiveOrder,
@@ -78,6 +79,25 @@ import { classifyStartupFailure, reportCustomerStartup } from "@/lib/startupDiag
 
 const formatRM = (v: number) => `RM ${(Number(v) || 0).toFixed(2)}`;
 const CUSTOMER_BOOTSTRAP_TIMEOUT_MS = 10000;
+const CUSTOMER_MAX_ITEM_QUANTITY = 1000;
+const NORMAL_MAX_ITEM_QUANTITY = 99;
+
+const getApiErrorCode = (error: unknown) => {
+  if (!error || typeof error !== "object" || !("body" in error)) return null;
+  const body = error.body;
+  if (!body || typeof body !== "object" || !("code" in body)) return null;
+  return typeof body.code === "string" ? body.code : null;
+};
+
+const SoldOutStamp = ({ label }: { label: string }) => (
+  <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden rounded-[inherit]">
+    <span className="-rotate-12 rounded-full border-[3px] border-red-700 bg-white/70 p-1.5 shadow-lg">
+      <span className="block border-y-2 border-red-700 bg-red-700/95 px-3 py-1 text-center text-[0.7rem] font-black uppercase tracking-widest text-white shadow">
+        {label}
+      </span>
+    </span>
+  </div>
+);
 
 const getMenuItemPrice = (item: MenuItem | Recommendation) => {
   if (item && item.is_promo && item.promo_affects_price && item.promo_discount_percent) {
@@ -180,6 +200,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const [connectionRefreshVersion, setConnectionRefreshVersion] = useState(0);
   const [startupRetryVersion, setStartupRetryVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingApprovalRequestId, setPendingApprovalRequestId] = useState<number | null>(null);
   // Active orders (in queue / preparing / ready-but-not-yet-viewed-and-cleared)
   const [orders, setOrders] = useState<Order[]>([]);
   // Compact history of completed orders the user has acknowledged
@@ -387,7 +408,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
         .catch((error) => safeConsoleError("Failed to load customer menu patterns", error));
     };
 
-    void fetchMenu(false, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
+    void fetchMenu(true, CUSTOMER_BOOTSTRAP_TIMEOUT_MS)
       .then((items) => {
         if (!alive) return;
         reportCustomerStartup({
@@ -482,6 +503,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     "ITEM_STATUS_UPDATE",
     "FEEDBACK_RESPONSE",
     "NEW_ORDER",
+    "ORDER_APPROVAL_RESOLVED",
     "MENU_UPDATE",
     "SETTINGS_UPDATE",
     "TABLE_UPDATE",
@@ -497,7 +519,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       return;
     }
     if (event.type === "MENU_UPDATE") {
-      void Promise.all([fetchMenu(), fetchCategories(), fetchPublicPatterns()])
+      void Promise.all([fetchMenu(true), fetchCategories(), fetchPublicPatterns()])
         .then(([menu, categories, patterns]) => {
           setMenu(menu);
           setCategoriesFromApi(categories.sort((a, b) => a.display_order - b.display_order));
@@ -530,12 +552,29 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
         !newOrder?.id ||
         (tableInfo && newOrder.table_id != null && Number(newOrder.table_id) !== tableInfo.id)
       ) return;
+      if (pendingApprovalRequestId !== null) {
+        setPendingApprovalRequestId(null);
+        setCart([]);
+      }
       setOrders((current) => {
         if (current.some((order) => order.id === newOrder.id)) {
           return current.map((order) => order.id === newOrder.id ? newOrder : order);
         }
         return [newOrder, ...current];
       });
+      return;
+    }
+    if (event.type === "ORDER_APPROVAL_RESOLVED") {
+      const request = event.payload as { id?: number; table_id?: number; status?: string } | null;
+      if (
+        !request ||
+        request.status !== "rejected" ||
+        !tableInfo ||
+        Number(request.table_id) !== tableInfo.id ||
+        request.id !== pendingApprovalRequestId
+      ) return;
+      setPendingApprovalRequestId(null);
+      notify("error", t("customer.largeOrderDeclined", "Staff declined the exceptional order request. You can revise your cart and try again."));
       return;
     }
 
@@ -691,6 +730,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     }
     return quantities;
   }, [cart]);
+  const soldOutMenuItemIds = useMemo(
+    () => new Set(menu.filter((menuItem) => menuItem.is_sold_out).map((menuItem) => menuItem.id)),
+    [menu],
+  );
+  const isItemSoldOut = (item: { id: number; is_sold_out?: boolean }) =>
+    item.is_sold_out === true || soldOutMenuItemIds.has(item.id);
   const getCartQuantity = (itemId: number) => cartQuantitiesByItemId.get(itemId) ?? 0;
   const renderCartQuantityBadge = (itemId: number) => {
     const quantity = getCartQuantity(itemId);
@@ -711,9 +756,19 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     [itemId, ...opts.map(o => o.optionId).sort()].join("-");
 
   const addToCart = (item: CartSource, selectedOptions: SelectedOption[] = []) => {
+    if (pendingApprovalRequestId !== null) {
+      notify("error", t("customer.waitingStaffApproval", "Please wait for staff to review the current order request."));
+      return;
+    }
+    if (isItemSoldOut(item)) return;
     const basePrice = getMenuItemPrice(item);
     const effectivePrice = basePrice + selectedOptions.reduce((s, o) => s + o.priceDelta, 0);
     const cartKey = buildCartKey(item.id, selectedOptions);
+    const existing = cart.find((line) => line.cartKey === cartKey);
+    if (existing && existing.quantity >= CUSTOMER_MAX_ITEM_QUANTITY) {
+      notify("error", t("customer.maximumOrderQuantity", "The maximum request is 1,000 portions of one item."));
+      return;
+    }
     setCart((c) => {
       const ex = c.find((x) => x.cartKey === cartKey);
       if (ex) return c.map((x) => (x.cartKey === cartKey ? { ...x, quantity: x.quantity + 1 } : x));
@@ -723,6 +778,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
   // Called when the customer taps the + button on a menu card
   const handleAddPress = (item: CartSource) => {
+    if (pendingApprovalRequestId !== null) {
+      notify("error", t("customer.waitingStaffApproval", "Please wait for staff to review the current order request."));
+      return;
+    }
+    if (isItemSoldOut(item)) return;
     const groups = item.option_groups ?? [];
     if (groups.length === 0) {
       addToCart(item);
@@ -781,7 +841,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
 
   const setQty = (cartKey: string, q: number) => {
+    if (pendingApprovalRequestId !== null) return;
     if (q <= 0) return setCart((c) => c.filter((x) => x.cartKey !== cartKey));
+    if (!Number.isSafeInteger(q) || q > CUSTOMER_MAX_ITEM_QUANTITY) {
+      notify("error", t("customer.maximumOrderQuantity", "The maximum request is 1,000 portions of one item."));
+      return;
+    }
     setCart((c) => c.map((x) => (x.cartKey === cartKey ? { ...x, quantity: q } : x)));
   };
   const setNote = (cartKey: string, n: string) =>
@@ -815,7 +880,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
   // Phase 1: customer taps "Send Order"
   const startConfirmation = () => {
-    if (!tableInfo || cart.length === 0 || submitCooldown || pendingCart) return;
+    if (!tableInfo || cart.length === 0 || submitCooldown || pendingCart || pendingApprovalRequestId !== null) return;
     // Show in-app warning if an order is still in progress
     if (orders.length > 0 && orders.some(o => o.status !== "ready")) {
       setShowDuplicateWarning(true);
@@ -831,31 +896,54 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     setPendingCart(null);
     if (!snapshot || !tableInfo) return;
     setSubmitting(true);
-    try {
-      const order = await placeOrder(qrCode, {
-        table_id: tableInfo.id,
-        items: snapshot.map(c => ({
-          menu_item_id: c.id,
-          quantity: c.quantity,
-          notes: c.notes,
-          options: c.selectedOptions,
-        }))
-      });
-
-      setOrders(cur => {
-        if (cur.some(o => o.id === order.id)) {
-          return cur.map(o => o.id === order.id ? order : o);
-        }
-        return [order, ...cur];
-      });
-      prevStageRef.current[order.id] = order.status;
-      setCart([]);
+    const body = {
+      table_id: tableInfo.id,
+      items: snapshot.map((c) => ({
+        menu_item_id: c.id,
+        quantity: c.quantity,
+        notes: c.notes,
+        options: c.selectedOptions,
+      })),
+    };
+    const requestStaffApproval = async () => {
+      const request = await requestLargeOrderApproval(qrCode, body);
+      setPendingApprovalRequestId(request.id);
+      setCartOpen(false);
       switchTab("orders");
-      // 3-sec cooldown
-      setSubmitCooldown(true);
-      setTimeout(() => setSubmitCooldown(false), 3000);
-    } catch {
-      notify("error", t("customer.failedSendOrder"));
+      notify("success", t(
+        "customer.largeOrderAwaitingApproval",
+        "Your order request is with the payment counter for review. It is not confirmed until staff approve it.",
+      ));
+    };
+
+    try {
+      if (snapshot.some((item) => item.quantity > NORMAL_MAX_ITEM_QUANTITY)) {
+        await requestStaffApproval();
+        return;
+      }
+
+      try {
+        const order = await placeOrder(qrCode, body);
+        setOrders((current) => {
+          if (current.some((existing) => existing.id === order.id)) {
+            return current.map((existing) => existing.id === order.id ? order : existing);
+          }
+          return [order, ...current];
+        });
+        prevStageRef.current[order.id] = order.status;
+        setCart([]);
+        switchTab("orders");
+        setSubmitCooldown(true);
+        setTimeout(() => setSubmitCooldown(false), 3000);
+      } catch (error) {
+        if (getApiErrorCode(error) !== "INSUFFICIENT_RECIPE_STOCK") throw error;
+        await requestStaffApproval();
+      }
+    } catch (error) {
+      const message = getApiErrorCode(error) === "ORDER_APPROVAL_ALREADY_PENDING"
+        ? t("customer.orderAlreadyAwaitingApproval", "A request from this table is already awaiting staff review.")
+        : t("customer.failedSendOrder");
+      notify("error", message);
       pendingCartRef.current = snapshot; // restore so user can retry
       setPendingCart(snapshot);
     } finally { setSubmitting(false); }
@@ -1290,7 +1378,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                   {searchResults.map((item) => (
                     <li
                       key={`search-${item.id}`}
-                      className="flex items-center gap-3 px-4 py-3"
+                      className={`flex items-center gap-3 px-4 py-3 ${isItemSoldOut(item) ? "grayscale opacity-60" : ""}`}
                     >
                       <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted">
                         {item.image_url ? (
@@ -1310,12 +1398,18 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                         <p className="mt-0.5 text-[0.7rem] text-foreground/50">
                           {item.category_name} · {formatRM(item.price)}
                         </p>
+                        {isItemSoldOut(item) && (
+                          <span className="mt-1 inline-flex rounded border border-red-700 px-1.5 py-0.5 text-[0.6rem] font-black uppercase tracking-wide text-red-700">
+                            {t("customer.soldOut")}
+                          </span>
+                        )}
                       </div>
                       <button
+                        disabled={isItemSoldOut(item)}
                         onClick={() => addToCart(item)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] transition active:scale-95"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] transition active:scale-95 disabled:cursor-not-allowed disabled:bg-muted disabled:text-foreground/50"
                       >
-                        <Plus className="h-3.5 w-3.5" /> {t("customer.order")}
+                        {isItemSoldOut(item) ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.order")}</>}
                       </button>
                     </li>
                   ))}
@@ -1385,8 +1479,9 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               <h2 className="mt-1">{t("customer.chefsFav")}</h2>
             </div>
           </div>
-          <section className="relative mx-3 mb-5 sm:mx-5 sm:mb-7 rounded-[28px] text-primary-foreground animate-fade-up"
+          <section className={`relative mx-3 mb-5 sm:mx-5 sm:mb-7 rounded-[28px] text-primary-foreground animate-fade-up ${isItemSoldOut(spotlight) ? "grayscale opacity-60" : ""}`}
             style={{ background: "var(--gradient-spotlight)", boxShadow: "var(--shadow-deep)" }}>
+            {isItemSoldOut(spotlight) && <SoldOutStamp label={t("customer.soldOut")} />}
             {/* shimmer */}
             <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[28px]">
               <span className="absolute -top-4 -left-4 h-32 w-1/2 bg-white/10 blur-2xl"
@@ -1423,11 +1518,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     )}
                   </div>
                   <button
+                    disabled={isItemSoldOut(spotlight)}
                     onClick={() => handleAddPress(spotlight)}
-                    className="grid h-10 w-10 place-items-center rounded-full bg-white text-berry shadow-lg active:scale-90"
-                    aria-label={t("customer.add")}
+                    className="grid h-10 min-w-10 place-items-center rounded-full bg-white px-2 text-berry shadow-lg active:scale-90 disabled:cursor-not-allowed"
+                    aria-label={isItemSoldOut(spotlight) ? t("customer.soldOut") : t("customer.add")}
                   >
-                    <Plus className="h-5 w-5" />
+                    {isItemSoldOut(spotlight) ? t("customer.soldOut") : <Plus className="h-5 w-5" />}
                   </button>
                 </div>
               </div>
@@ -1450,9 +1546,10 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             {promos.map((p) => (
               <article
                 key={p.id}
-                className="snap-start relative flex w-[88%] sm:w-[78%] shrink-0 rounded-[22px] text-primary-foreground shadow-[var(--shadow-pop)]"
+                className={`snap-start relative flex w-[88%] sm:w-[78%] shrink-0 rounded-[22px] text-primary-foreground shadow-[var(--shadow-pop)] ${isItemSoldOut(p) ? "grayscale opacity-60" : ""}`}
                 style={{ background: "var(--gradient-berry)" }}
               >
+                {isItemSoldOut(p) && <SoldOutStamp label={t("customer.soldOut")} />}
                 {renderCartQuantityBadge(p.id)}
                 {/* winged accent removed per request */}
                 {p.image_url && (
@@ -1478,11 +1575,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                       )}
                     </div>
                     <button
+                      disabled={isItemSoldOut(p)}
                       onClick={() => handleAddPress(p)}
-                      className="grid h-10 w-10 place-items-center rounded-full bg-white text-berry shadow-lg active:scale-90"
-                      aria-label={t("customer.add")}
+                      className="grid h-10 min-w-10 place-items-center rounded-full bg-white px-2 text-berry shadow-lg active:scale-90 disabled:cursor-not-allowed"
+                      aria-label={isItemSoldOut(p) ? t("customer.soldOut") : t("customer.add")}
                     >
-                      <Plus className="h-5 w-5" />
+                      {isItemSoldOut(p) ? t("customer.soldOut") : <Plus className="h-5 w-5" />}
                     </button>
                   </div>
                 </div>
@@ -1506,8 +1604,9 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             {recommended.map((item) => (
               <article
                 key={`rec-${item.id}`}
-                className="snap-start group relative flex w-44 shrink-0 flex-col rounded-[20px] bg-card shadow-[var(--shadow-soft)] transition-all active:scale-[0.98]"
+                className={`snap-start group relative flex w-44 shrink-0 flex-col rounded-[20px] bg-card shadow-[var(--shadow-soft)] transition-all active:scale-[0.98] ${isItemSoldOut(item) ? "grayscale opacity-60" : ""}`}
               >
+                {isItemSoldOut(item) && <SoldOutStamp label={t("customer.soldOut")} />}
                 {/* winged accent removed per request */}
                 <div className="relative aspect-[4/3] overflow-hidden rounded-t-[20px]">
                   <img src={item.image_url ?? undefined} alt={item.name} loading="lazy"
@@ -1533,10 +1632,10 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     )}
                     <button
                       type="button"
-                      disabled={item.is_sold_out}
+                      disabled={isItemSoldOut(item)}
                       onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
                       className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg transition active:scale-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-foreground/40"
-                      aria-label={`${t("customer.add")} ${item.name}`}
+                      aria-label={isItemSoldOut(item) ? `${t("customer.soldOut")} ${item.name}` : `${t("customer.add")} ${item.name}`}
                     >
                       <Plus className="h-4 w-4" />
                     </button>
@@ -1622,10 +1721,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           tabIndex={0}
                           onClick={() => setSelectedMenuItem(item)}
                           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedMenuItem(item); } }}
-                          className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${item.is_sold_out ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2 flex flex-row' : item.card_size === 'extra_large' ? 'col-span-full flex flex-row' : 'flex gap-3'}`}
+                          className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${isItemSoldOut(item) ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2 flex flex-row' : item.card_size === 'extra_large' ? 'col-span-full flex flex-row' : 'flex gap-3'}`}
                           style={{ animation: `fade-up 0.5s var(--ease-out) ${Math.min(idx * 30, 400)}ms both` }}
                         >
                           {renderCartQuantityBadge(item.id)}
+                          {isItemSoldOut(item) && <SoldOutStamp label={t("customer.soldOut")} />}
                           {patternImage && (
                             <div className="absolute inset-0 z-0 pointer-events-none">
                               <img
@@ -1699,11 +1799,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                                     {item.is_promo && <p className="text-[0.6rem] font-semibold uppercase tracking-[0.2em] text-amber-600 mt-0.5">{t("customer.special")}</p>}
                                   </div>
                                   <button
-                                    disabled={item.is_sold_out}
+                                    disabled={isItemSoldOut(item)}
                                     onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
-                                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${item.is_sold_out ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
+                                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${isItemSoldOut(item) ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
                                   >
-                                    {item.is_sold_out ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
+                                    {isItemSoldOut(item) ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
                                   </button>
                                 </div>
                               </div>
@@ -1752,11 +1852,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                                     {item.is_promo && <p className="text-[0.6rem] font-semibold uppercase tracking-[0.2em] text-amber-600 mt-0.5">{t("customer.special")}</p>}
                                   </div>
                                   <button
-                                    disabled={item.is_sold_out}
+                                    disabled={isItemSoldOut(item)}
                                     onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
-                                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${item.is_sold_out ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
+                                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${isItemSoldOut(item) ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
                                   >
-                                    {item.is_sold_out ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
+                                    {isItemSoldOut(item) ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
                                   </button>
                                 </div>
                               </div>
@@ -1784,10 +1884,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 tabIndex={0}
                 onClick={() => setSelectedMenuItem(item)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedMenuItem(item); } }}
-                className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${item.is_sold_out ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2' : item.card_size === 'extra_large' ? 'md:col-span-2 lg:col-span-2 xl:col-span-2' : ''} ${item.card_size === 'extra_large' ? 'flex flex-col sm:flex-row sm:gap-4' : 'flex gap-3'}`}
+                className={`group card-luxe p-3 transition-all active:scale-[0.99] hover:-translate-y-0.5 hover:shadow-[var(--shadow-pop)] ${isItemSoldOut(item) ? 'opacity-50 grayscale' : ''} relative ${item.card_size === 'large' ? 'md:col-span-2 lg:col-span-2' : item.card_size === 'extra_large' ? 'md:col-span-2 lg:col-span-2 xl:col-span-2' : ''} ${item.card_size === 'extra_large' ? 'flex flex-col sm:flex-row sm:gap-4' : 'flex gap-3'}`}
                 style={{ animation: `fade-up 0.5s var(--ease-out) ${Math.min(idx * 30, 400)}ms both` }}
               >
                 {renderCartQuantityBadge(item.id)}
+                {isItemSoldOut(item) && <SoldOutStamp label={t("customer.soldOut")} />}
                 {patternImage && (
                   <div className="absolute inset-0 z-0 pointer-events-none">
                     <img
@@ -1859,11 +1960,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           )}
                         </div>
                         <button
-                          disabled={item.is_sold_out}
+                          disabled={isItemSoldOut(item)}
                           onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
-                          className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${item.is_sold_out ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${isItemSoldOut(item) ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
                         >
-                          {item.is_sold_out ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
+                          {isItemSoldOut(item) ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
                         </button>
                       </div>
                     </div>
@@ -1912,11 +2013,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           )}
                         </div>
                         <button
-                          disabled={item.is_sold_out}
+                          disabled={isItemSoldOut(item)}
                           onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
-                          className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${item.is_sold_out ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold shadow-[var(--shadow-soft)] transition active:scale-90 ${isItemSoldOut(item) ? 'bg-muted text-foreground/50 pointer-events-none' : 'bg-primary text-primary-foreground hover:bg-primary-glow'}`}
                         >
-                          {item.is_sold_out ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
+                          {isItemSoldOut(item) ? t("customer.soldOut") : <><Plus className="h-3.5 w-3.5" /> {t("customer.add")}</>}
                         </button>
                       </div>
                     </div>
@@ -1947,12 +2048,18 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             <div className="space-y-4">
               {selectedMenuItem?.image_url ? (
                 <div className="relative">
-                  <img src={selectedMenuItem.image_url} alt={selectedMenuItem.name} className="h-72 w-full rounded-3xl object-cover" />
+                  <img
+                    src={selectedMenuItem.image_url}
+                    alt={selectedMenuItem.name}
+                    className={`h-72 w-full rounded-3xl object-cover ${isItemSoldOut(selectedMenuItem) ? "grayscale opacity-60" : ""}`}
+                  />
                   {renderCartQuantityBadge(selectedMenuItem.id)}
+                  {isItemSoldOut(selectedMenuItem) && <SoldOutStamp label={t("customer.soldOut")} />}
                 </div>
               ) : (
-                <div className="flex h-72 items-center justify-center rounded-3xl bg-primary/10">
+                <div className={`relative flex h-72 items-center justify-center rounded-3xl bg-primary/10 ${selectedMenuItem && isItemSoldOut(selectedMenuItem) ? "grayscale opacity-60" : ""}`}>
                   <Leaf className="h-14 w-14 text-leaf/60" />
+                  {selectedMenuItem && isItemSoldOut(selectedMenuItem) && <SoldOutStamp label={t("customer.soldOut")} />}
                 </div>
               )}
               <div className="space-y-4 text-sm leading-relaxed text-foreground/80">
@@ -1971,8 +2078,8 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                   </div>
                   <div className="rounded-3xl border border-border/70 bg-muted/50 p-4">
                     <p className="text-xs uppercase tracking-[0.24em] text-foreground/60">{t("customer.status")}</p>
-                    <p className={`mt-2 text-lg font-semibold ${selectedMenuItem?.is_sold_out ? "text-destructive" : "text-foreground"}`}>
-                      {selectedMenuItem?.is_sold_out ? t("customer.soldOut") : t("customer.available")}
+                    <p className={`mt-2 text-lg font-semibold ${selectedMenuItem && isItemSoldOut(selectedMenuItem) ? "text-destructive" : "text-foreground"}`}>
+                      {selectedMenuItem && isItemSoldOut(selectedMenuItem) ? t("customer.soldOut") : t("customer.available")}
                     </p>
                   </div>
                 </div>
@@ -1995,12 +2102,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               </div>
               <div className="flex flex-col gap-3">
                 <button
-                  disabled={selectedMenuItem?.is_sold_out}
+                  disabled={!selectedMenuItem || isItemSoldOut(selectedMenuItem)}
                   onClick={() => selectedMenuItem && handleAddPress(selectedMenuItem)}
                   aria-live="polite"
-                  className={`inline-flex items-center justify-center rounded-full px-4 py-3 text-sm font-semibold text-white transition ${selectedMenuItem?.is_sold_out ? "bg-muted text-foreground/50 pointer-events-none" : selectedMenuItemCartCount > 0 ? "bg-emerald-700 hover:bg-emerald-800" : "bg-primary hover:bg-primary-glow"}`}
+                  className={`inline-flex items-center justify-center rounded-full px-4 py-3 text-sm font-semibold text-white transition ${selectedMenuItem && isItemSoldOut(selectedMenuItem) ? "bg-muted text-foreground/50 pointer-events-none" : selectedMenuItemCartCount > 0 ? "bg-emerald-700 hover:bg-emerald-800" : "bg-primary hover:bg-primary-glow"}`}
                 >
-                  {selectedMenuItem?.is_sold_out ? (
+                  {selectedMenuItem && isItemSoldOut(selectedMenuItem) ? (
                     <>{t("customer.soldOut")}</>
                   ) : selectedMenuItemCartCount > 0 ? (
                     <><Check className="mr-2 h-4 w-4" />{t("customer.addedToCart", { count: selectedMenuItemCartCount })}</>
@@ -2042,6 +2149,15 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               </span>
             </h1>
           </header>
+
+          {pendingApprovalRequestId !== null && (
+            <section role="status" className="mx-5 mb-6 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              {t(
+                "customer.staffReviewPending",
+                "Your exceptional order request is waiting for payment-counter staff. It is not confirmed yet.",
+              )}
+            </section>
+          )}
 
           {/* Active orders */}
           {orders.length === 0 ? (
@@ -2265,6 +2381,23 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               </button>
             </div>
 
+            {pendingApprovalRequestId !== null && (
+              <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                {t(
+                  "customer.staffReviewPending",
+                  "Your exceptional order request is waiting for payment-counter staff. It is not confirmed yet.",
+                )}
+              </p>
+            )}
+            {pendingApprovalRequestId === null && cart.some((item) => item.quantity > NORMAL_MAX_ITEM_QUANTITY) && (
+              <p role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                {t(
+                  "customer.largeOrderReviewNotice",
+                  "More than 99 portions of an item requires payment-counter approval and is not confirmed until staff accept it.",
+                )}
+              </p>
+            )}
+
             <ul className="space-y-3">
               {cart.map((c) => (
                 <li key={c.id} className="rounded-2xl border border-border bg-card p-3">
@@ -2287,17 +2420,31 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                   </div>
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-2 rounded-full bg-muted p-1">
-                      <button onClick={() => setQty(c.cartKey, c.quantity - 1)} className="grid h-8 w-8 place-items-center rounded-full bg-background shadow-sm active:scale-90">
+                      <button disabled={pendingApprovalRequestId !== null} onClick={() => setQty(c.cartKey, c.quantity - 1)} className="grid h-8 w-8 place-items-center rounded-full bg-background shadow-sm active:scale-90 disabled:opacity-50">
                         <Minus className="h-3.5 w-3.5" />
                       </button>
-                      <span className="w-6 text-center font-semibold">{c.quantity}</span>
-                      <button onClick={() => setQty(c.cartKey, c.quantity + 1)} className="grid h-8 w-8 place-items-center rounded-full bg-primary text-primary-foreground active:scale-90">
+                      <input
+                        aria-label={t("customer.quantityForItem", { itemName: c.name, defaultValue: `Quantity for ${c.name}` })}
+                        type="number"
+                        min="1"
+                        max={CUSTOMER_MAX_ITEM_QUANTITY}
+                        step="1"
+                        value={c.quantity}
+                        disabled={pendingApprovalRequestId !== null}
+                        onChange={(event) => {
+                          const quantity = event.currentTarget.valueAsNumber;
+                          if (Number.isSafeInteger(quantity) && quantity > 0) setQty(c.cartKey, quantity);
+                        }}
+                        className="w-16 rounded-lg bg-background px-1 py-1 text-center font-semibold tabular-nums disabled:opacity-50"
+                      />
+                      <button disabled={pendingApprovalRequestId !== null || c.quantity >= CUSTOMER_MAX_ITEM_QUANTITY} onClick={() => setQty(c.cartKey, c.quantity + 1)} className="grid h-8 w-8 place-items-center rounded-full bg-primary text-primary-foreground active:scale-90 disabled:opacity-50">
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
                     <input
                       value={c.notes}
                       onChange={(e) => setNote(c.cartKey, e.target.value)}
+                      disabled={pendingApprovalRequestId !== null}
                       placeholder={t("customer.anyNotes")}
                       className="min-w-0 flex-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs placeholder:text-foreground/40 focus:outline-none focus:ring-2 focus:ring-ring"
                     />
@@ -2317,7 +2464,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 </div>
                 <div className="flex gap-3 overflow-x-auto pb-2 snap-x-mandatory no-scrollbar -mx-2 px-2">
                   {recommendations.map(rec => (
-                    <div key={`rec-${rec.id}`} className="snap-start shrink-0 w-36 rounded-xl border border-border bg-card overflow-hidden shadow-sm flex flex-col">
+                    <div key={`rec-${rec.id}`} className={`snap-start shrink-0 w-36 rounded-xl border border-border bg-card overflow-hidden shadow-sm flex flex-col ${isItemSoldOut(rec) ? "grayscale opacity-60" : ""}`}>
                       <div className="h-20 w-full bg-muted overflow-hidden relative">
                         {rec.image_url ? (
                           <img src={rec.image_url} alt={rec.name} className="w-full h-full object-cover" />
@@ -2325,6 +2472,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           <div className="w-full h-full flex items-center justify-center bg-primary/5 text-primary/30"><Leaf className="h-6 w-6"/></div>
                         )}
                         {renderCartQuantityBadge(rec.id)}
+                        {isItemSoldOut(rec) && <SoldOutStamp label={t("customer.soldOut")} />}
                         {!rec.is_fallback && (
                           <div className="absolute top-1 left-1 bg-white/90 backdrop-blur rounded text-[0.55rem] font-bold px-1 py-0.5 text-accent-foreground shadow-sm">
                             {t("customer.oftenBoughtTogether")}
@@ -2336,8 +2484,11 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                         <div className="mt-auto pt-2 flex items-center justify-between">
                           <span className="text-xs font-bold text-primary">{formatRM(rec.price)}</span>
                           <button 
+                            type="button"
+                            disabled={isItemSoldOut(rec)}
                             onClick={() => addToCart(rec)}
-                            className="bg-primary text-white grid place-items-center h-6 w-6 rounded-full active:scale-90"
+                            aria-label={isItemSoldOut(rec) ? `${t("customer.soldOut")} ${rec.name}` : `${t("customer.add")} ${rec.name}`}
+                            className="bg-primary text-white grid place-items-center h-6 w-6 rounded-full active:scale-90 disabled:cursor-not-allowed disabled:bg-muted"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -2373,8 +2524,14 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                       </button>
                     </div>
                   )}
-                  <PetalButton variant="emerald" size="lg" disabled={submitting || cart.length === 0 || !tableInfo || submitCooldown || !!pendingCart} onClick={startConfirmation} className="w-full">
-                    {submitCooldown ? t("customer.orderSent") : submitting ? t("customer.sending") : t("customer.sendOrder")}
+                  <PetalButton variant="emerald" size="lg" disabled={submitting || cart.length === 0 || !tableInfo || submitCooldown || !!pendingCart || pendingApprovalRequestId !== null} onClick={startConfirmation} className="w-full">
+                    {pendingApprovalRequestId !== null
+                      ? t("customer.awaitingStaffReview", "Awaiting staff review")
+                      : submitCooldown
+                        ? t("customer.orderSent")
+                        : submitting
+                          ? t("customer.sending")
+                          : t("customer.sendOrder")}
                   </PetalButton>
                 </div>
               </div>

@@ -16,7 +16,7 @@ const router = express.Router();
 
 /*
  * GET /menu
- * Returns all available menu items with their category and image information.
+ * Returns available menu items by default, or all menu items with `all=true`.
  * This is the first request the customer view makes when it loads.
  * No authentication is required — anyone on the local network can browse the menu.
  */

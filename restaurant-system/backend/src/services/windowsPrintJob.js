@@ -63,6 +63,14 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
   const qrImagePath = qrCodeBuffer
     ? path.join(tempDirectory, `dragonfly-qr-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.png`)
     : "";
+  const customImages = Array.isArray(options.images) ? options.images : [];
+  if (customImages.some(image => !Buffer.isBuffer(image))) {
+    throw new Error("Custom ticket image data is invalid.");
+  }
+  const customImageToken = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const customImagePaths = customImages.map((_image, index) =>
+    path.join(tempDirectory, `dragonfly-ticket-image-${customImageToken}-${index}.png`)
+  );
   const logoSourcePath = path.resolve(__dirname, "../../../../frontend/public/bp-dragonfly-garden-logo.png");
   const hasLogo = ticketText.split(/\r?\n/).some(line => line.startsWith("[LOGO]"));
   const logoImagePath = hasLogo
@@ -83,6 +91,7 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
     `  $printerName = '${quotePowerShellLiteral(printerName)}'`,
     `  $logoPath = '${quotePowerShellLiteral(logoImagePath)}'`,
     `  $qrImagePath = '${quotePowerShellLiteral(qrImagePath)}'`,
+    `  $customImagePaths = @(${customImagePaths.map(file => `'${quotePowerShellLiteral(file)}'`).join(", ")})`,
     "  $document = New-Object System.Drawing.Printing.PrintDocument",
     "  $document.PrinterSettings.PrinterName = $printerName",
     "  if (-not $document.PrinterSettings.IsValid) { throw \"Printer '$printerName' is not available\" }",
@@ -199,6 +208,8 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
     "      $isBrand = $false",
     "      $isLogo = $false",
     "      $isQrCode = $false",
+    "      $isCustomImage = $false",
+    "      $customImageIndex = -1",
     "      $isCheckItem = $false",
     "      $isItemDetail = $false",
     "      $ruleThickness = 0",
@@ -211,6 +222,13 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
     "          elseif ($line.StartsWith('[LEFT]')) { $alignment = [System.Drawing.StringAlignment]::Near; $line = $line.Substring(6).TrimStart() }",
     "          elseif ($line.StartsWith('[LOGO]')) { $isLogo = $true; $line = $line.Substring(6).TrimStart() }",
     "          elseif ($line.StartsWith('[QRCODE]')) { $isQrCode = $true; $line = $line.Substring(8).TrimStart() }",
+    "          elseif ($line.StartsWith('[IMAGE:')) {",
+    "            $imageMatch = [regex]::Match($line, '^\\[IMAGE:(\\d+)\\]$')",
+    "            if (-not $imageMatch.Success) { throw 'The custom ticket contains an invalid image reference' }",
+    "            $customImageIndex = [int]$imageMatch.Groups[1].Value",
+    "            $isCustomImage = $true",
+    "            $readingTags = $false",
+    "          }",
     "          elseif ($line.StartsWith('[THIN_RULE]')) { $ruleThickness = 1; $line = $line.Substring(11).TrimStart() }",
     "          elseif ($line.StartsWith('[THICK_RULE]')) { $ruleThickness = 2; $line = $line.Substring(12).TrimStart() }",
     "          elseif ($line.StartsWith('[SPACER]')) { $isSpacer = $true; $line = $line.Substring(8).TrimStart() }",
@@ -219,6 +237,7 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
     "          elseif ($line.StartsWith('[ROW]')) { $isRow = $true; $line = $line.Substring(5).TrimStart() }",
     "          elseif ($line.StartsWith('[H1]')) { $fontStyle = [System.Drawing.FontStyle]::Bold; $line = $line.Substring(4).TrimStart() }",
     "          elseif ($line.StartsWith('[BOLD]')) { $fontStyle = [System.Drawing.FontStyle]::Bold; $line = $line.Substring(6).TrimStart() }",
+    "          elseif ($line.StartsWith('[ITALIC]')) { $fontStyle = [System.Drawing.FontStyle]::Italic; $line = $line.Substring(8).TrimStart() }",
     "          elseif ($line.StartsWith('[SQUARE]')) { $line = '[ ] ' + $line.Substring(8).TrimStart() }",
     "          elseif ($line.StartsWith('[CHECKITEM]')) { $isCheckItem = $true; $line = $line.Substring(11).TrimStart() }",
     "          elseif ($line.StartsWith('[ITEMDETAIL]')) { $isItemDetail = $true; $line = $line.Substring(12).TrimStart() }",
@@ -244,6 +263,25 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
     "          } finally { $eventArgs.Graphics.Restore($graphicsState) }",
     "          $y += $logoHeight",
     "        } finally { $logo.Dispose() }",
+    "        $script:printLineIndex++",
+    "        continue",
+    "      }",
+    "      if ($isCustomImage) {",
+    "        if ($customImageIndex -lt 0 -or $customImageIndex -ge $customImagePaths.Count) { throw 'The custom ticket image is missing' }",
+    "        $customImage = [System.Drawing.Image]::FromFile($customImagePaths[$customImageIndex])",
+    "        try {",
+    "          $imageWidth = [single]$contentWidth",
+    "          $imageHeight = [single]($customImage.Height * $imageWidth / $customImage.Width)",
+    "          if ($imageHeight -gt $contentHeight) { throw 'A custom ticket image is taller than the printable area' }",
+    "          if ($y + $imageHeight -gt ($contentY + $contentHeight)) { $eventArgs.HasMorePages = $true; return }",
+    "          $imageBounds = [System.Drawing.RectangleF]::new([single]$contentX, [single]$y, $imageWidth, $imageHeight)",
+    "          $graphicsState = $eventArgs.Graphics.Save()",
+    "          try {",
+    "            $eventArgs.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor",
+    "            $eventArgs.Graphics.DrawImage($customImage, $imageBounds)",
+    "          } finally { $eventArgs.Graphics.Restore($graphicsState) }",
+    "          $y += $imageHeight",
+    "        } finally { $customImage.Dispose() }",
     "        $script:printLineIndex++",
     "        continue",
     "      }",
@@ -344,7 +382,7 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
   ].join("\r\n");
 
   const cleanup = () => {
-    for (const temporaryFile of [tempFilePath, qrImagePath, logoImagePath].filter(Boolean)) {
+    for (const temporaryFile of [tempFilePath, qrImagePath, logoImagePath, ...customImagePaths].filter(Boolean)) {
       try {
         if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
       } catch (error) {
@@ -355,6 +393,7 @@ const submitWindowsPrintJob = async (ticket, printerName, filename, options = {}
   try {
     fs.writeFileSync(tempFilePath, ticketText.replace(/\r?\n/g, "\r\n"), "utf8");
     if (qrCodeBuffer) fs.writeFileSync(qrImagePath, qrCodeBuffer);
+    customImages.forEach((image, index) => fs.writeFileSync(customImagePaths[index], image));
     if (hasLogo) {
       await sharp(logoSourcePath)
         .flatten({ background: "#ffffff" })

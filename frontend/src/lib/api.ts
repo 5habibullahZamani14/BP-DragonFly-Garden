@@ -34,6 +34,30 @@ export type Order = BaseOrder & {
   vat_rate?: number;
 };
 
+export interface OrderApprovalShortage {
+  inventoryItemId: number;
+  name: string;
+  unit?: string;
+  currentStock: number;
+  requiredAmount: number;
+  shortfall: number;
+}
+
+export interface LargeOrderApprovalRequest {
+  id: number;
+  table_id: number;
+  table_number: string;
+  requested_at: string;
+  required_confirmation: string;
+  items: {
+    menu_item_id: number;
+    quantity: number;
+    item_name: string;
+    notes?: string | null;
+  }[];
+  shortages: OrderApprovalShortage[];
+}
+
 /*
  * Production is served by the backend, so requests stay on the current origin.
  * During development Vite proxies requests to the local backend; a non-loopback
@@ -164,8 +188,11 @@ export type PaymentOrder = Order & {
   table_id: number;
   vat_rate: number;
   service_charge_rate: number;
-  payment_status: "unpaid" | "partially_paid" | "paid";
+  payment_status: "unpaid" | "partially_paid" | "paid" | "cancelled";
   total_with_vat: number;
+  service_charge_amount: number;
+  vat_amount: number;
+  rounding_amount: number;
   total_paid: number;
   remaining: number;
   created_at: string;
@@ -386,7 +413,7 @@ export type FinanceData = {
 
 // ── Menu ─────────────────────────────────────────────────────────────────────
 
-/* fetchMenu returns all available menu items. No role required. */
+/* fetchMenu returns available items by default, or the full menu when requested. */
 export const fetchMenu = async (all?: boolean, timeoutMs?: number): Promise<MenuItem[]> => {
   const query = all ? "?all=true" : "";
   return await safeFetch<MenuItem[]>(`/menu${query}`, undefined, undefined, timeoutMs);
@@ -765,6 +792,20 @@ export const processSplitPayment = async (
   }, qr);
 };
 
+export const updateOrderItemQuantity = async (
+  qr: string,
+  orderId: number,
+  orderItemId: number,
+  quantity: number,
+  employee: { employee_id: string; employee_name: string }
+): Promise<PaymentOrder | null> => {
+  return await safeFetch(`/payments/${orderId}/items/${orderItemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ quantity, ...employee }),
+  }, qr);
+};
+
 export const updateVAT = async (qr: string, orderId: number, vatData: VatPayload): Promise<PaymentOrder | null> => {
   return await safeFetch("/payments/" + orderId + "/vat", {
     method: "PATCH",
@@ -849,6 +890,39 @@ export const placeOrder = async (
     body: JSON.stringify(body),
   }, qr);
 };
+
+export const requestLargeOrderApproval = async (
+  qr: string,
+  body: {
+    table_id: number;
+    items: { menu_item_id: number; quantity: number; notes?: string; options?: SelectedOption[] }[];
+  },
+): Promise<{ id: number; table_id: number; status: "pending"; requested_at: string }> =>
+  safeFetch<{ id: number; table_id: number; status: "pending"; requested_at: string }>("/orders/approval-requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }, qr);
+
+export const fetchLargeOrderApprovalRequests = (qr: string): Promise<LargeOrderApprovalRequest[]> =>
+  safeFetch<LargeOrderApprovalRequest[]>("/orders/approval-requests", undefined, qr);
+
+export const approveLargeOrderRequest = (
+  qr: string,
+  requestId: number,
+  confirmationText: string,
+): Promise<{ order: Order; requestId: number }> =>
+  safeFetch<{ order: Order; requestId: number }>(`/orders/approval-requests/${requestId}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmation_text: confirmationText }),
+  }, qr);
+
+export const rejectLargeOrderRequest = (
+  qr: string,
+  requestId: number,
+): Promise<{ id: number; status: "rejected" }> =>
+  safeFetch<{ id: number; status: "rejected" }>(`/orders/approval-requests/${requestId}/reject`, { method: "POST" }, qr);
 
 export const refreshOrder = async (qr: string, id: number) =>
   safeFetch<Order>(`/orders/${id}`, undefined, qr);

@@ -21,6 +21,7 @@ const {
   splitPayment,
   editOrderVAT,
   addOrderItem,
+  updateOrderItemQuantity,
   getOrderPayments,
   archivePaidOrders,
   getArchivedOrders
@@ -31,7 +32,9 @@ const {
   validateSplitPayment,
   validateVATEdit,
   validateAddItem,
-  validateOrderIdParam
+  validateOrderIdParam,
+  validateOrderItemIdParam,
+  validateOrderItemQuantity
 } = require("../middleware/validation");
 const { requirePaymentToken } = require("../middleware/jwt-auth");
 
@@ -75,7 +78,7 @@ const paymentRoutes = (broadcast) => {
   /*
    * POST /payments/:orderId/split
    * Processes a split payment: creates a separate child order for split items,
-   * records a payment against the parent order, and removes paid items from parent.
+   * records a payment against the split receipt, and removes split items from parent.
    * Returns both the split receipt and the updated parent order.
    */
   router.post("/:orderId/split", requirePaymentToken, validateOrderIdParam, validateSplitPayment, asyncHandler(async (req, res) => {
@@ -113,6 +116,27 @@ const paymentRoutes = (broadcast) => {
     // broadcast here instead.
     return result;
   }));
+
+  /*
+   * PATCH /payments/:orderId/items/:orderItemId
+   * Decreases a submitted line's quantity (use quantity 0 to remove that line).
+   */
+  router.patch(
+    "/:orderId/items/:orderItemId",
+    requirePaymentToken,
+    validateOrderIdParam,
+    validateOrderItemIdParam,
+    validateOrderItemQuantity,
+    asyncHandler(async (req, res) => {
+      const order = await updateOrderItemQuantity(
+        Number(req.params.orderId),
+        Number(req.params.orderItemId),
+        req.body.quantity,
+        req.body,
+      );
+      res.json(order);
+    })
+  );
 
   /*
    * POST /payments/archive

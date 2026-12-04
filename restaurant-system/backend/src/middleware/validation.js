@@ -23,6 +23,7 @@ const { redactSensitiveData, redactText } = require("./secretRedaction");
 /* Hard limits to protect against abusive or malformed requests. */
 const MAX_ORDER_ITEMS = 25;
 const MAX_ITEM_QUANTITY = 99;
+const MAX_APPROVAL_REQUEST_QUANTITY = 1000;
 const MAX_NOTES_LENGTH = 250;
 const MAX_SELECTED_OPTIONS_PER_ITEM = 50;
 const ORDER_TYPES = ["DINE_IN", "TAKEAWAY", "PICKUP", "DELIVERY", "COUNTER"];
@@ -103,7 +104,7 @@ const toPositiveInteger = (value) => {
  * quantity. It also aggregates duplicate menu_item_id entries so the database
  * never receives two rows for the same item in one order.
  */
-const validateOrderCreation = (req, res, next) => {
+const createOrderValidator = (maxItemQuantity) => (req, res, next) => {
   const tableId = toPositiveInteger(req.body?.table_id);
   const rawParentOrderId = req.body?.parent_order_id;
   const hasParentOrderId = rawParentOrderId !== undefined && rawParentOrderId !== null && rawParentOrderId !== "";
@@ -147,8 +148,8 @@ const validateOrderCreation = (req, res, next) => {
         throw createHttpError(400, `Item ${index + 1}: Invalid quantity. Must be a positive integer.`);
       }
  
-      if (quantity > MAX_ITEM_QUANTITY) {
-        throw createHttpError(400, `Item ${index + 1}: Quantity must be ${MAX_ITEM_QUANTITY} or less.`);
+      if (quantity > maxItemQuantity) {
+        throw createHttpError(400, `Item ${index + 1}: Quantity must be ${maxItemQuantity} or less.`);
       }
  
       const notes = sanitizeNotes(item?.notes);
@@ -184,10 +185,10 @@ const validateOrderCreation = (req, res, next) => {
       if (existing) {
         const combinedQuantity = existing.quantity + quantity;
  
-        if (combinedQuantity > MAX_ITEM_QUANTITY) {
+        if (combinedQuantity > maxItemQuantity) {
           throw createHttpError(
             400,
-            `Menu item ${menuItemId}: Combined quantity must be ${MAX_ITEM_QUANTITY} or less.`
+            `Menu item ${menuItemId}: Combined quantity must be ${maxItemQuantity} or less.`
           );
         }
  
@@ -228,6 +229,9 @@ const validateOrderCreation = (req, res, next) => {
     next(error);
   }
 };
+
+const validateOrderCreation = createOrderValidator(MAX_ITEM_QUANTITY);
+const validateOrderApprovalRequest = createOrderValidator(MAX_APPROVAL_REQUEST_QUANTITY);
 
 /*
  * validateStatusUpdate checks that the request body contains a valid status
@@ -272,6 +276,38 @@ const validateOrderIdParam = (req, res, next) => {
     req.params.orderId = String(orderId);
   }
 
+  next();
+};
+
+const validateOrderItemIdParam = (req, res, next) => {
+  const orderItemId = toPositiveInteger(req.params?.orderItemId);
+  if (!orderItemId) {
+    return next(createHttpError(400, "Valid order item ID is required."));
+  }
+  req.params.orderItemId = String(orderItemId);
+  next();
+};
+
+const validateOrderItemQuantity = (req, res, next) => {
+  const rawQuantity = req.body?.quantity;
+  const quantity = Number(rawQuantity);
+  const employeeId = req.body?.employee_id?.toString().trim();
+  const employeeName = req.body?.employee_name?.toString().trim();
+
+  if (
+    (typeof rawQuantity !== "number" && typeof rawQuantity !== "string") ||
+    (typeof rawQuantity === "string" && !/^(0|[1-9]\d*)$/.test(rawQuantity.trim())) ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > MAX_ITEM_QUANTITY
+  ) {
+    return next(createHttpError(400, `Quantity must be an integer from 0 to ${MAX_ITEM_QUANTITY}.`));
+  }
+  if (!employeeId || !employeeName) {
+    return next(createHttpError(400, "Employee ID and name are required."));
+  }
+
+  req.body = { quantity, employee_id: employeeId, employee_name: employeeName };
   next();
 };
 
@@ -503,6 +539,10 @@ const errorHandler = (err, req, res, next) => {
     timestamp: new Date().toISOString()
   };
 
+  if (err.code !== undefined) {
+    payload.code = err.code;
+  }
+
   if (err.details !== undefined) {
     payload.details = redactSensitiveData(err.details);
   }
@@ -683,11 +723,16 @@ const validateRepoImageExists = async (req, res, next) => {
 
 module.exports = {
   ORDER_STATUSES,
+  MAX_ITEM_QUANTITY,
+  MAX_APPROVAL_REQUEST_QUANTITY,
   asyncHandler,
   createHttpError,
   validateOrderCreation,
+  validateOrderApprovalRequest,
   validateStatusUpdate,
   validateOrderIdParam,
+  validateOrderItemIdParam,
+  validateOrderItemQuantity,
   validateOrderQuery,
   validateQrCodeParam,
   validatePaymentCreation,

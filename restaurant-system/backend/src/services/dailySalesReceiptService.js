@@ -1,6 +1,8 @@
 const db = require("../database/db");
 const printerService = require("./printerService");
 const { printCopies } = require("./receiptCopies");
+const { getStoredPrinterPreferences } = require("./printerPreferences");
+const { toCents, calculateBillFromCents } = require("../utils/billingMath");
 
 const all = (sql, params = []) => new Promise((resolve, reject) => {
   db.all(sql, params, (error, rows) => error ? reject(error) : resolve(rows || []));
@@ -65,7 +67,8 @@ const getScheduledMinutes = (closingTime) => {
 
 const getOrdersForDate = async (salesDate) => {
   const liveRows = await all(
-    `SELECT id, daily_ticket_number, total_price, created_at
+    `SELECT id, daily_ticket_number, total_price, created_at, payment_status,
+            vat_rate, service_charge_rate
      FROM orders
      WHERE date(created_at, 'localtime') = date(?)
        AND (payment_status = 'paid' OR status = 'archived')
@@ -74,29 +77,128 @@ const getOrdersForDate = async (salesDate) => {
   );
 
   const archivedRows = await all(
-    `SELECT original_order_id, daily_ticket_number, total_price, created_at, order_data
+    `SELECT original_order_id, daily_ticket_number, total_price, created_at, payment_status,
+            vat_rate, service_charge_rate, order_data
      FROM archived_orders
      WHERE date(created_at, 'localtime') = date(?)
      ORDER BY created_at ASC`,
     [salesDate]
   );
 
+  const paymentMethods = await all("SELECT id, name FROM payment_methods ORDER BY id ASC");
+  const paymentMethodIdsByName = new Map(
+    paymentMethods.map((method) => [String(method.name).trim().toLowerCase(), method.id]),
+  );
+  const livePayments = liveRows.length
+    ? await all(
+        `SELECT p.order_id, p.payment_method_id, p.amount_paid, p.payment_date,
+                pm.name AS payment_method
+         FROM payments p
+         LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id
+         WHERE p.order_id IN (${liveRows.map(() => "?").join(", ")})
+         ORDER BY p.id ASC`,
+        liveRows.map((order) => order.id),
+      )
+    : [];
+  const paymentsByOrderId = new Map();
+  const normalizePayment = (payment, orderId) => {
+    const amountPaid = Number(payment.amount_paid);
+    if (!Number.isFinite(amountPaid) || amountPaid < 0) {
+      throw new Error(`Invalid payment amount in daily sales data for order #${orderId}.`);
+    }
+
+    let paymentMethodId = Number(payment.payment_method_id);
+    if (!Number.isSafeInteger(paymentMethodId) || paymentMethodId <= 0) {
+      const methodName = typeof payment.payment_method === "string" ? payment.payment_method.trim() : "";
+      paymentMethodId = methodName
+        ? Number(paymentMethodIdsByName.get(methodName.toLowerCase()))
+        : NaN;
+    }
+    const methodFromId = paymentMethods.find((method) => method.id === paymentMethodId);
+    const paymentMethod = methodFromId?.name ||
+      (typeof payment.payment_method === "string" && payment.payment_method.trim()
+        ? payment.payment_method.trim()
+        : "Payment method unavailable");
+
+    return {
+      payment_method_id: Number.isSafeInteger(paymentMethodId) && paymentMethodId > 0 ? paymentMethodId : null,
+      payment_method: paymentMethod,
+      amount_paid: amountPaid,
+      payment_date: payment.payment_date || null,
+    };
+  };
+  for (const payment of livePayments) {
+    const normalizedPayment = normalizePayment(payment, payment.order_id);
+    if (normalizedPayment.amount_paid === 0) continue;
+    const currentPayments = paymentsByOrderId.get(payment.order_id) || [];
+    currentPayments.push(normalizedPayment);
+    paymentsByOrderId.set(payment.order_id, currentPayments);
+  }
+
   const combined = new Map();
-  liveRows.forEach((row) => combined.set(`live-${row.id}`, {
-    id: row.id,
-    daily_ticket_number: row.daily_ticket_number,
-    total_price: row.total_price,
-  }));
-  archivedRows.forEach((row) => {
-    let snapshot = null;
-    try { snapshot = JSON.parse(row.order_data); } catch {}
-    combined.set(`archived-${row.original_order_id}`, {
-      id: snapshot?.id || row.original_order_id,
-      daily_ticket_number: snapshot?.daily_ticket_number ?? row.daily_ticket_number,
-      total_price: snapshot?.total_price ?? row.total_price,
+  liveRows.forEach((row) => {
+    combined.set(row.id, {
+      ...row,
+      payments: paymentsByOrderId.get(row.id) || [],
     });
   });
-  return [...combined.values()].sort((a, b) => (a.daily_ticket_number || a.id) - (b.daily_ticket_number || b.id));
+  archivedRows.forEach((row) => {
+    let snapshot = null;
+    try {
+      snapshot = JSON.parse(row.order_data);
+    } catch (error) {
+      throw new Error(`Could not read archived order #${row.original_order_id} for the daily sales report: ${error.message}`);
+    }
+    const orderId = snapshot?.id || row.original_order_id;
+    const paymentStatus = snapshot?.payment_status ?? row.payment_status;
+    let payments = Array.isArray(snapshot?.payments)
+      ? snapshot.payments.map((payment) => normalizePayment(payment, orderId))
+      : [];
+    if (payments.length === 0 && paymentStatus === "paid") {
+      const bill = calculateBillFromCents(
+        toCents(snapshot?.total_price ?? row.total_price),
+        snapshot?.service_charge_rate ?? row.service_charge_rate,
+        snapshot?.vat_rate ?? row.vat_rate,
+      );
+      if (bill.totalCents > 0) {
+        payments = [{
+          payment_method_id: null,
+          payment_method: "Payment method unavailable",
+          amount_paid: bill.totalCents / 100,
+          payment_date: null,
+        }];
+      }
+    }
+    combined.set(orderId, {
+      ...row,
+      id: orderId,
+      daily_ticket_number: snapshot?.daily_ticket_number ?? row.daily_ticket_number,
+      total_price: snapshot?.total_price ?? row.total_price,
+      payment_status: snapshot?.payment_status ?? row.payment_status,
+      payments: payments.filter((payment) => payment.amount_paid > 0),
+    });
+  });
+  return [...combined.values()]
+    .map((order) => {
+      if (order.payments.length > 0 || order.payment_status !== "paid") return order;
+      const bill = calculateBillFromCents(
+        toCents(order.total_price),
+        order.service_charge_rate,
+        order.vat_rate,
+      );
+      return {
+        ...order,
+        payments: bill.totalCents > 0
+          ? [{
+              payment_method_id: null,
+              payment_method: "Payment method unavailable",
+              amount_paid: bill.totalCents / 100,
+              payment_date: null,
+            }]
+          : [],
+      };
+    })
+    .sort((a, b) => (a.daily_ticket_number || a.id) - (b.daily_ticket_number || b.id));
 };
 
 const upsertStatus = async (salesDate, status, fields = {}) => {
@@ -165,17 +267,28 @@ const printDailySalesReportForDate = async (salesDate, { allowReprint = false } 
     };
   }
 
+  const printerPreferences = await getStoredPrinterPreferences(db);
+  const groupByPaymentMethod = printerPreferences.daily_sales_group_by_payment_method === true;
   const orders = await getOrdersForDate(salesDate);
-  const totalSales = orders.reduce((sum, order) => sum + Number(order.total_price || 0), 0);
-  const results = await printCopies(copyCount, () => printerService.printDailySalesReport(orders, dateObj));
+  const reportSummary = groupByPaymentMethod
+    ? printerService.getGroupedSalesSummary(orders)
+    : {
+        orderCount: orders.length,
+        totalSales: orders.reduce((sum, order) => sum + Number(order.total_price || 0), 0),
+      };
+  const results = await printCopies(copyCount, () => printerService.printDailySalesReport(
+    orders,
+    dateObj,
+    { groupByPaymentMethod },
+  ));
 
   const failed = results.find((result) => !result || result.success !== true);
   if (failed) {
     await upsertStatus(salesDate, "missed", {
       missedAt: new Date().toISOString(),
       copyCount,
-      orderCount: orders.length,
-      totalSales,
+      orderCount: reportSummary.orderCount,
+      totalSales: reportSummary.totalSales,
       errorMessage: failed.message || "Printer did not confirm the print job.",
     });
     throw new Error(failed.message || "Printer did not confirm the print job.");
@@ -184,15 +297,15 @@ const printDailySalesReportForDate = async (salesDate, { allowReprint = false } 
   await upsertStatus(salesDate, "printed", {
     printedAt: new Date().toISOString(),
     copyCount,
-    orderCount: orders.length,
-    totalSales,
+    orderCount: reportSummary.orderCount,
+    totalSales: reportSummary.totalSales,
   });
   return {
     success: true,
     message: `Daily sales receipt printed successfully for ${salesDate}.`,
     salesDate,
-    orderCount: orders.length,
-    totalSales,
+    orderCount: reportSummary.orderCount,
+    totalSales: reportSummary.totalSales,
   };
 };
 

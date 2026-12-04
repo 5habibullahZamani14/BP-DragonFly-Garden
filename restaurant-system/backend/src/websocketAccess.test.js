@@ -18,6 +18,8 @@ test("customers receive public data changes and only their own table events", ()
   assert.equal(clientShouldReceive(client, { type: "NEW_ORDER", payload: { table_id: 7 } }), true);
   assert.equal(clientShouldReceive(client, { type: "NEW_ORDER", payload: { table_id: 8 } }), false);
   assert.equal(clientShouldReceive(client, { type: "ORDER_STATUS_UPDATE", payload: { table_id: 7 } }), true);
+  assert.equal(clientShouldReceive(client, { type: "ORDER_APPROVAL_RESOLVED", payload: { table_id: 7 } }), true);
+  assert.equal(clientShouldReceive(client, { type: "ORDER_APPROVAL_RESOLVED", payload: { table_id: 8 } }), false);
   assert.equal(clientShouldReceive(client, { type: "FEEDBACK_RESPONSE", payload: { table_id: 7 } }), true);
   assert.equal(clientShouldReceive(client, { type: "FEEDBACK_RESPONSE", payload: { table_id: 8 } }), false);
   assert.equal(clientShouldReceive(client, { type: "NEW_PAYMENT", payload: { table_id: 7, payments: [{ amount_paid: 20 }] } }), false);
@@ -54,6 +56,8 @@ test("payment counters receive workflow and public data updates, not manager-onl
   const client = { readyState: 1, _role: "payment_counter" };
 
   assert.equal(clientShouldReceive(client, { type: "NEW_ORDER" }), true);
+  assert.equal(clientShouldReceive(client, { type: "ORDER_APPROVAL_REQUEST" }), true);
+  assert.equal(clientShouldReceive(client, { type: "ORDER_APPROVAL_RESOLVED" }), true);
   assert.equal(clientShouldReceive(client, { type: "MENU_UPDATE" }), true);
   assert.equal(clientShouldReceive(client, { type: "SETTINGS_UPDATE", payload: { key: "work_hours" } }), true);
   assert.equal(clientShouldReceive(client, { type: "SETTINGS_UPDATE", payload: { key: "printer_password" } }), false);

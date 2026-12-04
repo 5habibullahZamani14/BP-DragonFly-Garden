@@ -55,7 +55,8 @@ const deleteMenuImageIfUnused = async (imageUrl, excludeItemId = null) => {
 };
 
 /*
- * getMenu returns all currently available menu items, each with its category
+ * getMenu returns menu items (or only available items unless `all=true`),
+ * each with its category
  * information and flags for popular/promo status. I normalise the boolean
  * columns (is_available, is_popular, is_promo) from SQLite's 0/1 integers to
  * JavaScript booleans so the frontend does not have to do this conversion itself.
@@ -113,7 +114,7 @@ const getMenu = async (req, res) => {
       is_promo: !!row.is_promo,
       promo_affects_price: !!row.promo_affects_price,
       promo_discount_percent: row.promo_discount_percent !== null && row.promo_discount_percent !== undefined ? Number(row.promo_discount_percent) : null,
-      is_sold_out: !!row.is_sold_out,
+      is_sold_out: !row.is_available || !!row.is_sold_out,
       is_dynamic_price: !!row.is_dynamic_price,
       card_size: row.card_size || 'normal',
       default_pattern_image_url: defaultPatternImage,

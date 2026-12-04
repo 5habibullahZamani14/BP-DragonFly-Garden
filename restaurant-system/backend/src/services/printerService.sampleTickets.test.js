@@ -1,7 +1,14 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const db = require("../database/db");
-const { formatChecklistTicket, formatFinalReceipt, formatSampleTicket, printSampleTicket } = require("./printerService");
+const {
+  formatChecklistTicket,
+  formatDailySalesReport,
+  formatFinalReceipt,
+  formatSampleTicket,
+  getGroupedSalesSummary,
+  printSampleTicket,
+} = require("./printerService");
 const {
   RECEIPT_LAYOUT,
   RECEIPT_MARGINS_HUNDREDTHS_INCH
@@ -134,6 +141,64 @@ test("final receipt total rounding uses exact five-sen increments", () => {
   }, "Cashier");
   assert.match(receiptAtThreeSen, /\[ROW\]ROUNDING\tRM 0\.02/);
   assert.match(receiptAtThreeSen, /\[TOTAL\]\[ROW\]TOTAL DUE\tRM 10\.05/);
+});
+
+test("final receipt uses the same service charge, tax, and rounding components as payment totals", () => {
+  const receipt = formatFinalReceipt({
+    id: 3,
+    daily_ticket_number: 3,
+    order_type: "DINE_IN",
+    table_number: "1",
+    total_price: 10.02,
+    service_charge_rate: 0.1,
+    vat_rate: 0.06,
+    items: [],
+  }, "Cashier");
+
+  assert.match(receipt, /\[ROW\]SUBTOTAL\tRM 10\.02/);
+  assert.match(receipt, /\[ROW\]SERVICE CHARGE\tRM 1\.00/);
+  assert.match(receipt, /\[ROW\]SST\tRM 0\.66/);
+  assert.match(receipt, /\[ROW\]ROUNDING\tRM 0\.02/);
+  assert.match(receipt, /\[TOTAL\]\[ROW\]TOTAL DUE\tRM 11\.70/);
+});
+
+test("grouped daily sales follows payment-method order and sums mixed payments without double-counting orders", () => {
+  const orders = [
+    {
+      id: 8,
+      daily_ticket_number: 8,
+      total_price: 50,
+      payments: [
+        { payment_method_id: 1, payment_method: "Cash", amount_paid: 20 },
+        { payment_method_id: 2, payment_method: "E-Wallet", amount_paid: 34.5 },
+      ],
+    },
+    {
+      id: 9,
+      daily_ticket_number: 9,
+      total_price: 11.5,
+      payments: [{ payment_method_id: 1, payment_method: "Cash", amount_paid: 11.5 }],
+    },
+  ];
+  const ticket = formatDailySalesReport(orders, new Date(2026, 0, 5), new Date(2026, 0, 5), {
+    groupByPaymentMethod: true,
+  });
+
+  assert.ok(ticket.indexOf("[BOLD]CASH") < ticket.indexOf("[BOLD]E-WALLET"));
+  assert.match(ticket, /\[ROW\]GROUP TOTAL\tRM 31\.50/);
+  assert.match(ticket, /\[ROW\]GROUP TOTAL\tRM 34\.50/);
+  assert.match(ticket, /ORDERS RECORDED: 2/);
+  assert.match(ticket, /\[TOTAL\]\[ROW\]TOTAL SALES\tRM 66\.00/);
+  assert.equal(getGroupedSalesSummary(orders).totalSales, 66);
+});
+
+test("daily sales preview can display the payment-grouped ticket format", () => {
+  const ticket = formatSampleTicket("daily_sales_report", { groupByPaymentMethod: true });
+
+  assert.match(ticket, /\[BOLD\]CASH/);
+  assert.match(ticket, /\[BOLD\]E-WALLET/);
+  assert.match(ticket, /\[BOLD\]VISA CARD/);
+  assert.match(ticket, /\[TOTAL\]\[ROW\]TOTAL SALES\tRM 71\.00/);
 });
 
 test("printed pickup times use 12-hour AM/PM format", () => {

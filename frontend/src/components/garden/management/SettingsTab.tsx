@@ -11,7 +11,7 @@
  * reflected instantly in the UI via optimistic updates.
  */
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useCallback, useRef, type CSSProperties, type ReactNode } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ import { CardSkeleton } from "@/components/ui/LoadingSkeletons";
 import { TimeInput12Hour } from "@/components/ui/TimeInput12Hour";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSettings, updateSetting, fetchManagerProfile, updateManagerProfile, fetchBackups, fetchCloudBackups, createBackup, restoreBackup, restoreCloudBackup, restoreUploadedBackup, downloadBackup, fetchDataResetOptions, performDataReset, applyDefaultCardSize, fetchPatterns, BackupFile, checkSystemVersion, getSystemUpdateStatus, performSystemUpdate, VersionCheckResult } from "@/lib/api";
-import { CheckCircle2, Eye, EyeOff, Loader2, Database, DownloadCloud, UploadCloud, CloudDownload, AlertCircle, Percent, AlertTriangle, RefreshCw, Printer, Wifi, Cable, Bluetooth, Search, Check, X, FileText } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Loader2, Database, DownloadCloud, UploadCloud, CloudDownload, AlertCircle, Percent, AlertTriangle, RefreshCw, Printer, Wifi, Cable, Bluetooth, Search, Check, X, FileText, ImagePlus } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useWebSocket } from "@/lib/useWebSocket";
@@ -32,6 +32,14 @@ import { DataCleanupTab } from "./DataCleanupTab";
 import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.webp";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDateTime12Hour } from "@/lib/timeFormat";
+import {
+  formatTicketMarkdown,
+  hasTicketMarkdown,
+  insertTicketImageAtSelection,
+  isTicketImageDataUrl,
+  MAX_TICKET_SOURCE_LENGTH,
+  ticketTextLength,
+} from "@/lib/ticketMarkdown";
 
 type ReceiptCopies = {
   order_customer?: number;
@@ -44,6 +52,7 @@ type ReceiptCopies = {
 
 type PrinterPreferences = {
   receipt_copies?: { global?: ReceiptCopies };
+  daily_sales_group_by_payment_method?: boolean;
   [key: string]: unknown;
 };
 
@@ -100,8 +109,9 @@ type SampleTicketLine =
   | { kind: "qr"; url: string }
   | { kind: "rule"; weight: "thin" | "thick" }
   | { kind: "spacer" }
-  | { kind: "text" | "checkItem" | "itemDetail"; text: string; alignment: "left" | "center" | "right"; emphasis?: "bold" | "brand" | "total" }
-  | { kind: "row"; label: string; amount: string; emphasis?: "bold" | "brand" | "total" };
+  | { kind: "image"; src: string }
+  | { kind: "text" | "checkItem" | "itemDetail"; text: string; alignment: "left" | "center" | "right"; emphasis?: "bold" | "brand" | "total" | "italic" }
+  | { kind: "row"; label: string; amount: string; emphasis?: "bold" | "brand" | "total" | "italic" };
 
 type SettingsAlertRequest = {
   section: "printers" | "printer-job-review";
@@ -120,11 +130,16 @@ const SAMPLE_TICKET_TYPES: { value: SampleTicketType; labelKey: string }[] = [
 const isSampleTicketType = (value: string): value is SampleTicketType =>
   SAMPLE_TICKET_TYPES.some((ticketType) => ticketType.value === value);
 
-const parseSampleTicketLines = (ticket: string): SampleTicketLine[] =>
+const parseSampleTicketLines = (ticket: string, images: string[] = []): SampleTicketLine[] =>
   ticket.split(/\r?\n/).flatMap((sourceLine): SampleTicketLine[] => {
     let text = sourceLine;
+    const image = text.match(/^\[IMAGE:(\d+)\]$/);
+    if (image) {
+      const src = images[Number(image[1])];
+      return src && isTicketImageDataUrl(src) ? [{ kind: "image", src }] : [];
+    }
     let alignment: "left" | "center" | "right" = "left";
-    let emphasis: "bold" | "brand" | "total" | undefined;
+    let emphasis: "bold" | "brand" | "total" | "italic" | undefined;
     let isRow = false;
     let isCheckItem = false;
     let isItemDetail = false;
@@ -157,6 +172,9 @@ const parseSampleTicketLines = (ticket: string): SampleTicketLine[] =>
       } else if (text.startsWith("[BOLD]") || text.startsWith("[H1]")) {
         emphasis = emphasis || "bold";
         text = text.slice(text.startsWith("[BOLD]") ? 6 : 4).trimStart();
+      } else if (text.startsWith("[ITALIC]")) {
+        emphasis = emphasis || "italic";
+        text = text.slice(8).trimStart();
       } else if (text.startsWith("[SQUARE]")) {
         text = `[ ] ${text.slice(8).trimStart()}`;
       } else if (text.startsWith("[CHECKITEM]")) {
@@ -216,7 +234,7 @@ const getReceiptPaperStyle = (layout: ReceiptLayout): CSSProperties => ({
 
 const getReceiptTextStyle = (
   layout: ReceiptLayout,
-  emphasis?: "bold" | "brand" | "total"
+  emphasis?: "bold" | "brand" | "total" | "italic"
 ): CSSProperties => {
   const fontSize = emphasis === "brand"
     ? layout.brandFontSizePt
@@ -236,6 +254,7 @@ const getReceiptTextStyle = (
       : isBold
         ? layout.boldFontWeight
         : layout.fontWeight,
+    fontStyle: emphasis === "italic" ? "italic" : "normal",
     fontSynthesis: "none",
     lineHeight: 1.2,
     whiteSpace: "pre-wrap",
@@ -255,7 +274,7 @@ export const getReceiptRuleStyle = (layout: ReceiptLayout): CSSProperties => ({
 const renderReceiptText = (
   text: string,
   layout: ReceiptLayout,
-  emphasis?: "bold" | "brand" | "total",
+  emphasis?: "bold" | "brand" | "total" | "italic",
 ): ReactNode[] => {
   const runs: ReactNode[] = [];
   const numericPattern = /\d+(?:[.,:/-]\d+)*/g;
@@ -272,7 +291,9 @@ const renderReceiptText = (
           fontWeight: emphasis === "brand"
             ? layout.brandFontWeight
             : emphasis
-              ? layout.numericBoldFontWeight
+              ? emphasis === "italic"
+                ? layout.numericFontWeight
+                : layout.numericBoldFontWeight
               : layout.numericFontWeight,
         }}
       >
@@ -286,13 +307,24 @@ const renderReceiptText = (
   return runs;
 };
 
-const renderReceiptPreview = (ticket: string, layout: ReceiptLayout): ReactNode => (
+const renderReceiptPreview = (ticket: string, layout: ReceiptLayout, images: string[] = []): ReactNode => (
   <div style={getReceiptPaperStyle(layout)}>
-    {parseSampleTicketLines(ticket).map((line, index) => {
+    {parseSampleTicketLines(ticket, images).map((line, index) => {
       const contentMargins: CSSProperties = {
         marginLeft: `${layout.marginsMm.left}mm`,
         marginRight: `${layout.marginsMm.right}mm`,
       };
+      if (line.kind === "image") {
+        return (
+          <div key={index} style={contentMargins}>
+            <img
+              src={line.src}
+              alt="Custom ticket image"
+              style={{ display: "block", width: "100%", height: "auto", imageRendering: "pixelated" }}
+            />
+          </div>
+        );
+      }
       if (line.kind === "logo") {
         return (
           <div key={index} style={{ ...contentMargins, display: "flex", justifyContent: "center" }}>
@@ -419,6 +451,73 @@ const DEFAULT_TEST_TICKET = [
   "This is a printer test ticket.",
   "Thank you!"
 ].join("\n");
+const MAX_TICKET_IMAGE_FILE_SIZE = 5 * 1024 * 1024;
+const MAX_TICKET_IMAGE_PIXELS = 25_000_000;
+
+const prepareTicketImage = async (file: File): Promise<string> => {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+    throw new Error("Choose a PNG, JPEG, or WebP image.");
+  }
+  if (file.size > MAX_TICKET_IMAGE_FILE_SIZE) {
+    throw new Error("The selected image must be 5 MB or smaller.");
+  }
+
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string"
+      ? resolve(reader.result)
+      : reject(new Error("Could not read the selected image."));
+    reader.onerror = () => reject(new Error("Could not read the selected image."));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  if (
+    image.naturalWidth <= 0 ||
+    image.naturalHeight <= 0 ||
+    image.naturalWidth * image.naturalHeight > MAX_TICKET_IMAGE_PIXELS
+  ) {
+    throw new Error("The selected image dimensions are too large.");
+  }
+
+  for (
+    let scale = Math.min(1, 512 / image.naturalWidth, 2048 / image.naturalHeight);
+    scale >= 0.05;
+    scale *= 0.75
+  ) {
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("Could not prepare the image for thermal printing.");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+
+    const pixels = context.getImageData(0, 0, width, height);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      const alpha = pixels.data[index + 3] / 255;
+      const luminance = (
+        pixels.data[index] * 0.299 +
+        pixels.data[index + 1] * 0.587 +
+        pixels.data[index + 2] * 0.114
+      ) * alpha + 255 * (1 - alpha);
+      const mono = luminance < 150 ? 0 : 255;
+      pixels.data[index] = mono;
+      pixels.data[index + 1] = mono;
+      pixels.data[index + 2] = mono;
+      pixels.data[index + 3] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
+    const dataUrl = canvas.toDataURL("image/png");
+    if (isTicketImageDataUrl(dataUrl)) return dataUrl;
+  }
+  throw new Error("The processed image is too large to fit in the ticket request.");
+};
+
 const getErrorMessage = (error: unknown, fallback = "Unknown error") =>
   error instanceof Error ? error.message : fallback;
 
@@ -529,6 +628,7 @@ export const SettingsTab = ({
   const [ticketPreviewHasBeenSaved, setTicketPreviewHasBeenSaved] = useState(false);
   const ticketPreviewValueRef = useRef(ticketPreview);
   const ticketPreviewContentRef = useRef<HTMLPreElement>(null);
+  const ticketImageInputRef = useRef<HTMLInputElement>(null);
   const [sampleTicketType, setSampleTicketType] = useState<SampleTicketType>("order_customer");
   const [sampleTicket, setSampleTicket] = useState("");
   const [sampleTicketLoading, setSampleTicketLoading] = useState(false);
@@ -545,6 +645,8 @@ export const SettingsTab = ({
   const [addonKitchenCopies, setAddonKitchenCopies] = useState(1);
   const [finalReceiptCopies, setFinalReceiptCopies] = useState(1);
   const [dailySalesReportCopies, setDailySalesReportCopies] = useState(1);
+  const [dailySalesGroupByPaymentMethod, setDailySalesGroupByPaymentMethod] = useState(false);
+  const [dailySalesGroupingSaving, setDailySalesGroupingSaving] = useState(false);
   const [printingDailyReport, setPrintingDailyReport] = useState(false);
   const [printingTestTicket, setPrintingTestTicket] = useState(false);
   const [activeAccordion, setActiveAccordion] = useState<string | undefined>(
@@ -573,6 +675,18 @@ export const SettingsTab = ({
   }>({ open: false, title: "", description: "", onConfirm: async () => {}, pending: false });
 
   ticketPreviewValueRef.current = ticketPreview;
+  const formattedTicketPreview = useMemo(() => {
+    try {
+      return formatTicketMarkdown(ticketPreview);
+    } catch (error) {
+      return {
+        ticket: ticketPreview,
+        images: [],
+        hasMarkdown: hasTicketMarkdown(ticketPreview),
+        error: getErrorMessage(error),
+      };
+    }
+  }, [ticketPreview]);
 
   useEffect(() => {
     const preview = ticketPreviewContentRef.current;
@@ -1020,6 +1134,7 @@ export const SettingsTab = ({
       setAddonKitchenCopies(copies?.addon_kitchen ?? 1);
       setFinalReceiptCopies(copies?.final_receipt ?? 1);
       setDailySalesReportCopies(copies?.daily_sales_report ?? 1);
+      setDailySalesGroupByPaymentMethod(data.printerPreferences?.daily_sales_group_by_payment_method === true);
       hasLoadedPrinterSettingsRef.current = true;
     } catch (err: unknown) {
       safeConsoleError("Failed to load printer settings", err);
@@ -1112,13 +1227,13 @@ export const SettingsTab = ({
       const data: PrinterApiResponse = await response.json();
       if (!response.ok || !data.success) {
         safeConsoleError("Failed to print test ticket", data.message);
-        toast.error(t("m.settings.testTicketPrintFailed"));
+        toast.error(data.message || t("m.settings.testTicketPrintFailed"));
       } else {
         toast.success(t("m.settings.testTicketPrintSubmitted"));
       }
     } catch (err: unknown) {
       safeConsoleError("Failed to print test ticket", err);
-      toast.error(t("m.settings.testTicketPrintFailed"));
+      toast.error(getErrorMessage(err, t("m.settings.testTicketPrintFailed")));
     } finally {
       setPrintingTestTicket(false);
       void loadPrinterJobs();
@@ -1154,6 +1269,37 @@ export const SettingsTab = ({
       toast.error(t("m.settings.printerChoiceUpdateFailed"));
     } finally {
       setPrinterChoiceSaving(null);
+    }
+  };
+
+  const saveDailySalesGrouping = async (enabled: boolean) => {
+    setDailySalesGroupingSaving(true);
+    try {
+      const response = await fetch("/management/printers/settings", {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          printerPreferences: { daily_sales_group_by_payment_method: enabled },
+        }),
+      });
+      const data: PrinterSettingsResponse = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || `Request failed (HTTP ${response.status})`);
+      }
+      if (data.printerPreferences?.daily_sales_group_by_payment_method !== enabled) {
+        throw new Error("The server did not confirm the daily sales grouping setting.");
+      }
+
+      setPrinterPreferences(data.printerPreferences);
+      setDailySalesGroupByPaymentMethod(enabled);
+      setSampleTicketRefreshVersion((version) => version + 1);
+      toast.success(t("m.settings.dailySalesGroupingSaved"));
+    } catch (error: unknown) {
+      safeConsoleError("Failed to save daily sales grouping preference", error);
+      toast.error(t("m.settings.dailySalesGroupingSaveFailed"));
+    } finally {
+      setDailySalesGroupingSaving(false);
     }
   };
 
@@ -1221,7 +1367,7 @@ export const SettingsTab = ({
       toast.error(t("m.settings.emptyTestTicket"));
       return;
     }
-    if (ticketPreview.length > 4000) {
+    if (ticketTextLength(ticketPreview) > 4000 || ticketPreview.length > MAX_TICKET_SOURCE_LENGTH) {
       toast.error(t("m.settings.testTicketTooLong"));
       return;
     }
@@ -1244,9 +1390,31 @@ export const SettingsTab = ({
       toast.success(t("m.settings.testTicketSaved"));
     } catch (error: unknown) {
       safeConsoleError("Failed to save test ticket preview", error);
-      toast.error(t("m.settings.testTicketPreviewSaveFailed"));
+      toast.error(getErrorMessage(error, t("m.settings.testTicketPreviewSaveFailed")));
     } finally {
       setTicketPreviewSaving(false);
+    }
+  };
+
+  const addTicketImage = async (file: File) => {
+    try {
+      const dataUrl = await prepareTicketImage(file);
+      const markdown = `![Custom image](${dataUrl})`;
+      const editor = ticketPreviewContentRef.current;
+      const currentText = editor
+        ? editor.innerText.replace(/\r\n?/g, "\n")
+        : ticketPreview;
+      const nextText = editor
+        ? insertTicketImageAtSelection(editor, markdown, currentText)
+        : `${currentText}${currentText.endsWith("\n") ? "" : "\n"}${markdown}`;
+      if (nextText.length > MAX_TICKET_SOURCE_LENGTH) {
+        if (editor) editor.textContent = currentText;
+        throw new Error("Custom ticket content exceeds the 80 KB limit.");
+      }
+      setTicketPreview(nextText);
+    } catch (error) {
+      safeConsoleError("Failed to add a custom ticket image", error);
+      toast.error(getErrorMessage(error, t("m.settings.ticketImageAddFailed")));
     }
   };
 
@@ -2202,6 +2370,22 @@ export const SettingsTab = ({
                       />
                     </div>
                   </div>
+                  <div className="flex items-start gap-3 rounded-lg border p-3">
+                    <Switch
+                      id="daily-sales-group-by-payment-method"
+                      checked={dailySalesGroupByPaymentMethod}
+                      disabled={dailySalesGroupingSaving || printerSettingsLoading}
+                      onCheckedChange={(enabled) => void saveDailySalesGrouping(enabled)}
+                    />
+                    <div className="space-y-1">
+                      <Label htmlFor="daily-sales-group-by-payment-method" className="cursor-pointer">
+                        {t("m.settings.dailySalesGroupByPaymentMethod")}
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        {t("m.settings.dailySalesGroupByPaymentMethodDescription")}
+                      </p>
+                    </div>
+                  </div>
                   <Button
                     onClick={() => void saveReceiptCopyCounts()}
                     disabled={receiptCopiesSaving}
@@ -2234,26 +2418,55 @@ export const SettingsTab = ({
                             {t("m.edit")}
                           </Button>
                         ) : (
-                          <div className="flex gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                setTicketPreview(savedTicketPreview || DEFAULT_TEST_TICKET);
-                                setEditingTicketPreview(false);
+                          <>
+                            <input
+                              ref={ticketImageInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(event) => {
+                                const file = event.currentTarget.files?.[0];
+                                if (file) void addTicketImage(file);
+                                event.currentTarget.value = "";
                               }}
-                              disabled={ticketPreviewSaving}
-                            >
-                              {t("m.cancel")}
-                            </Button>
-                            <Button
-                              size="sm"
-                              onClick={() => void saveTicketPreview()}
-                              disabled={ticketPreviewSaving || !ticketPreview.trim() || ticketPreview.length > 4000}
-                            >
-                              {ticketPreviewSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> {t("m.saving")}</> : t("m.savePreview")}
-                            </Button>
-                          </div>
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => ticketImageInputRef.current?.click()}
+                                disabled={ticketPreviewSaving}
+                              >
+                                <ImagePlus className="mr-1 h-4 w-4" />
+                                {t("m.settings.uploadTicketImage")}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setTicketPreview(savedTicketPreview || DEFAULT_TEST_TICKET);
+                                  setEditingTicketPreview(false);
+                                }}
+                                disabled={ticketPreviewSaving}
+                              >
+                                {t("m.cancel")}
+                              </Button>
+                              <Button
+                                size="sm"
+                                onClick={() => void saveTicketPreview()}
+                                disabled={
+                                  ticketPreviewSaving ||
+                                  !ticketPreview.trim() ||
+                                  ticketTextLength(ticketPreview) > 4000 ||
+                                  ticketPreview.length > MAX_TICKET_SOURCE_LENGTH ||
+                                  "error" in formattedTicketPreview
+                                }
+                              >
+                                {ticketPreviewSaving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> {t("m.saving")}</> : t("m.savePreview")}
+                              </Button>
+                            </div>
+                          </>
                         )}
                       </div>
 
@@ -2271,7 +2484,7 @@ export const SettingsTab = ({
                                 spellCheck={false}
                                 onInput={(event) => {
                                   const enteredText = event.currentTarget.innerText.replace(/\r\n?/g, "\n");
-                                  const nextText = enteredText.slice(0, 4000);
+                                  const nextText = enteredText.slice(0, MAX_TICKET_SOURCE_LENGTH);
                                   if (nextText !== enteredText) {
                                     event.currentTarget.textContent = nextText;
                                     const range = document.createRange();
@@ -2283,6 +2496,14 @@ export const SettingsTab = ({
                                   }
                                   setTicketPreview(nextText);
                                 }}
+                                onPaste={(event) => {
+                                  const imageItem = Array.from(event.clipboardData.items)
+                                    .find((item) => item.type.startsWith("image/"));
+                                  const file = imageItem?.getAsFile();
+                                  if (!file) return;
+                                  event.preventDefault();
+                                  void addTicketImage(file);
+                                }}
                                 className="m-0 whitespace-pre-wrap bg-white focus:outline-none"
                                 style={{
                                   ...getReceiptPaperStyle(receiptLayout),
@@ -2291,7 +2512,11 @@ export const SettingsTab = ({
                                   paddingRight: `${receiptLayout.marginsMm.right}mm`,
                                 }}
                               />
-                            ) : renderReceiptPreview(ticketPreview, receiptLayout)}
+                            ) : renderReceiptPreview(
+                              formattedTicketPreview.ticket,
+                              receiptLayout,
+                              formattedTicketPreview.images,
+                            )}
                           </div>
                         ) : (
                           <p role={receiptLayoutError ? "alert" : "status"} className="p-3 text-sm text-muted-foreground">
@@ -2299,6 +2524,40 @@ export const SettingsTab = ({
                           </p>
                         )}
                       </div>
+                      {editingTicketPreview && (
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          {t("m.settings.ticketMarkdownHelp")}
+                        </p>
+                      )}
+                      {editingTicketPreview && formattedTicketPreview.hasMarkdown && (
+                        <div className="mt-4 rounded-lg border bg-white p-3">
+                          <h5 className="mb-2 text-sm font-semibold">
+                            {t("m.settings.markdownTicketPreview")}
+                          </h5>
+                          {formattedTicketPreview.error ? (
+                            <p role="alert" className="text-sm text-destructive">
+                              {formattedTicketPreview.error}
+                            </p>
+                          ) : receiptLayout ? (
+                            <div className="flex justify-center overflow-x-auto bg-gray-100 p-2">
+                              <div className="w-fit border bg-white shadow-sm">
+                                {renderReceiptPreview(
+                                  formattedTicketPreview.ticket,
+                                  receiptLayout,
+                                  formattedTicketPreview.images,
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <p role={receiptLayoutError ? "alert" : "status"} className="text-sm text-muted-foreground">
+                              {receiptLayoutError || t("m.loadingPrinterLayout")}
+                            </p>
+                          )}
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {t("m.settings.markdownTicketPreviewDescription")}
+                          </p>
+                        </div>
+                      )}
                       {ticketPreviewHasBeenSaved && ticketPreview !== savedTicketPreview && (
                         <p role="status" className="mt-2 text-sm text-amber-700">{t("m.previewChangedSaveBeforePrint")}</p>
                       )}

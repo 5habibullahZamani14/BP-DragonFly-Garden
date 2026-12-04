@@ -1695,10 +1695,14 @@ export function MenuTab() {
                 <h4 className="font-semibold text-sm border-b pb-2">{t("m.manualOverrides")}</h4>
                 <div className="flex items-start gap-3 sm:items-center sm:gap-4">
                   <div className="flex-1 space-y-0.5">
-                    <Label>{t("m.available")}</Label>
-                    <p className="text-xs text-gray-500">{t("m.availableDesc")}</p>
+                    <Label htmlFor="menu-item-sold-out">{t("m.markSoldOut")}</Label>
+                    <p className="text-xs text-gray-500">{t("m.markSoldOutDesc")}</p>
                   </div>
-                  <Switch checked={editingItem?.is_available || false} onCheckedChange={c => setEditingItem(p => ({ ...p, is_available: c }))} />
+                  <Switch
+                    id="menu-item-sold-out"
+                    checked={editingItem?.is_available === false}
+                    onCheckedChange={soldOut => setEditingItem(p => ({ ...p, is_available: !soldOut }))}
+                  />
                 </div>
                 <div className="flex items-start gap-3 sm:items-center sm:gap-4">
                   <div className="flex-1 space-y-0.5">

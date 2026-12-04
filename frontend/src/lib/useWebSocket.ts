@@ -109,6 +109,8 @@ export const useWebSocketConnectionStatus = () =>
 /* The event types the backend can push over WebSocket. */
 export type WSEventType = 
   | "NEW_ORDER" 
+  | "ORDER_APPROVAL_REQUEST"
+  | "ORDER_APPROVAL_RESOLVED"
   | "ORDER_STATUS_UPDATE" 
   | "ITEM_STATUS_UPDATE" 
   | "NEW_PAYMENT" 

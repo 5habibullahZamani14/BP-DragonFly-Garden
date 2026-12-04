@@ -702,13 +702,21 @@ router.put("/printers/settings", requireManagerToken, async (req, res) => {
         }
       }
     }
-    if (testTicket !== undefined && (
-      typeof testTicket !== "string" ||
-      !testTicket.trim() ||
-      testTicket.length > 4000 ||
-      testTicket.includes("\0")
-    )) {
-      return res.status(400).json({ success: false, message: "Test ticket must contain 1–4,000 printable characters." });
+    if (
+      Object.prototype.hasOwnProperty.call(printerPreferences || {}, "daily_sales_group_by_payment_method") &&
+      typeof printerPreferences.daily_sales_group_by_payment_method !== "boolean"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Daily sales payment grouping must be enabled or disabled.",
+      });
+    }
+    if (testTicket !== undefined) {
+      try {
+        require("../services/printerService").validateCustomTicket(testTicket);
+      } catch (error) {
+        return res.status(400).json({ success: false, message: error.message });
+      }
     }
 
     console.log("Received printer settings update:", JSON.stringify({ selectedPrinter, defaultPrinter }, null, 2));
@@ -752,7 +760,7 @@ router.put("/printers/settings", requireManagerToken, async (req, res) => {
   }
 });
 
-router.get("/printers/sample-ticket", requireManagerToken, (req, res) => {
+router.get("/printers/sample-ticket", requireManagerToken, async (req, res) => {
   const { type } = req.query;
   if (typeof type !== "string") {
     return res.status(400).json({ success: false, message: "A sample ticket type is required." });
@@ -760,7 +768,12 @@ router.get("/printers/sample-ticket", requireManagerToken, (req, res) => {
 
   try {
     const printerService = require("../services/printerService");
-    const ticket = printerService.formatSampleTicket(type);
+    const preferences = type === "daily_sales_report"
+      ? await getStoredPrinterPreferences(require("../database/db"))
+      : {};
+    const ticket = printerService.formatSampleTicket(type, {
+      groupByPaymentMethod: preferences.daily_sales_group_by_payment_method === true,
+    });
     res.json({ success: true, ticket, receiptLayout: RECEIPT_LAYOUT });
   } catch (error) {
     if (error.code === "INVALID_SAMPLE_TICKET_TYPE") {
@@ -779,7 +792,12 @@ router.post("/printers/sample-ticket/print", requireManagerToken, async (req, re
 
   try {
     const printerService = require("../services/printerService");
-    const result = await printerService.printSampleTicket(type);
+    const preferences = type === "daily_sales_report"
+      ? await getStoredPrinterPreferences(require("../database/db"))
+      : {};
+    const result = await printerService.printSampleTicket(type, {
+      groupByPaymentMethod: preferences.daily_sales_group_by_payment_method === true,
+    });
     if (!result || result.success !== true) {
       return res.status(503).json({
         success: false,

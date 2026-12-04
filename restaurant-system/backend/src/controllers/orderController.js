@@ -21,6 +21,10 @@
 
 const db = require("../database/db");
 const { createHttpError } = require("../middleware/validation");
+const { findRecipeStockShortages } = require("../utils/recipeStockAvailability");
+
+const LARGE_ORDER_CONFIRMATION = "APPROVE LARGE ORDER";
+const STOCK_SHORTAGE_CONFIRMATION = "APPROVE ORDER WITH STOCK SHORTAGE";
 
 /* Standard Promise wrappers for the three SQLite operations used in this file. */
 const all = (sql, params = []) =>
@@ -55,6 +59,22 @@ const run = (sql, params = []) =>
       resolve(this);
     });
   });
+
+const findRecipeStockShortagesForItems = async (items) => {
+  const menuItemIds = [...new Set(items.map((item) => item.menu_item_id))];
+  if (menuItemIds.length === 0) return [];
+
+  const placeholders = menuItemIds.map(() => "?").join(", ");
+  const recipeIngredients = await all(
+    `SELECT m.menu_item_id, m.inventory_item_id, m.quantity_required,
+            i.usage_conversion, i.current_stock, i.name, i.unit
+     FROM menu_item_ingredients m
+     JOIN inventory_items i ON m.inventory_item_id = i.id
+     WHERE m.menu_item_id IN (${placeholders})`,
+    menuItemIds,
+  );
+  return findRecipeStockShortages(items, recipeIngredients);
+};
 
 /*
  * fetchOrderById is a shared helper used by almost every function in this file.
@@ -134,7 +154,7 @@ const fetchOrderById = async (orderId) => {
  *   8. Commit the transaction and return the full order object.
  * If any step throws, the transaction is rolled back.
  */
-const createOrder = async (orderData) => {
+const createOrder = async (orderData, approvalOptions = null) => {
   let {
     table_id: tableId,
     items,
@@ -254,6 +274,56 @@ const createOrder = async (orderData) => {
   await run("BEGIN TRANSACTION");
 
   try {
+    if (approvalOptions?.approvalRequestId) {
+      const approvalRequest = await get(
+        "SELECT status FROM order_approval_requests WHERE id = ?",
+        [approvalOptions.approvalRequestId],
+      );
+      if (!approvalRequest || approvalRequest.status !== "pending") {
+        const error = createHttpError(409, "This large-order request has already been resolved.");
+        error.code = "ORDER_APPROVAL_ALREADY_RESOLVED";
+        throw error;
+      }
+    }
+
+    const currentMenuItems = await all(
+      `SELECT id, name, is_available FROM menu_items WHERE id IN (${placeholders})`,
+      uniqueMenuItemIds,
+    );
+    const currentMenuItemsById = new Map(currentMenuItems.map((item) => [item.id, item]));
+    for (const item of items) {
+      const currentMenuItem = currentMenuItemsById.get(item.menu_item_id);
+      if (!currentMenuItem || !currentMenuItem.is_available) {
+        throw createHttpError(409, `${menuItemMap.get(item.menu_item_id).name} is currently unavailable`);
+      }
+    }
+
+    const shortages = await findRecipeStockShortagesForItems(items);
+    if (approvalOptions) {
+      const requiredConfirmation = shortages.length > 0
+        ? STOCK_SHORTAGE_CONFIRMATION
+        : LARGE_ORDER_CONFIRMATION;
+      if (approvalOptions.confirmationText !== requiredConfirmation) {
+        const error = createHttpError(
+          409,
+          shortages.length > 0
+            ? "Ingredients are insufficient. Review the shortages and explicitly confirm the stock override."
+            : "This large order requires explicit staff confirmation.",
+          { shortages, requiredConfirmation },
+        );
+        error.code = "ORDER_APPROVAL_CONFIRMATION_REQUIRED";
+        throw error;
+      }
+    } else if (shortages.length > 0) {
+      const error = createHttpError(
+        409,
+        `Not enough ${shortages[0].name} in stock to fulfill this order.`,
+        { shortages },
+      );
+      error.code = "INSUFFICIENT_RECIPE_STOCK";
+      throw error;
+    }
+
     /* Pro Way: Convert to integer cents to prevent IEEE-754 floating point precision errors.
      * Each item's effective price = base price + sum of selected option price_deltas. */
     const additionalPriceCents = items.reduce((total, item) => {
@@ -417,16 +487,65 @@ const createOrder = async (orderData) => {
         /* Log the deduction in the central audit log so the manager can see it. */
         if (ing.name) {
           await run(
-            `INSERT INTO grand_archive_logs (category, action, actor_name, target_id, target_name, details)
-             VALUES (?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
             [
-              "INVENTORY", "DEDUCT", "System (Customer Order)",
+              "INVENTORY",
+              "DEDUCT",
+              approvalOptions?.actor?.id || null,
+              approvalOptions?.actor?.name || (approvalOptions ? "Payment Counter" : "System (Customer Order)"),
               ing.inventory_item_id.toString(), ing.name,
               JSON.stringify({ Deducted: amountToDeduct, Ingredient: ing.name, Recipe: menuItem.name, Order: `#${orderId}` })
             ]
           );
         }
       }
+    }
+
+    if (approvalOptions?.approvalRequestId) {
+      const updatedRequest = await run(
+        `UPDATE order_approval_requests
+            SET status = 'approved',
+                order_id = ?,
+                reviewed_at = CURRENT_TIMESTAMP,
+                reviewed_by_id = ?,
+                reviewed_by_name = ?
+          WHERE id = ? AND status = 'pending'`,
+        [
+          orderId,
+          approvalOptions.actor?.id || null,
+          approvalOptions.actor?.name || null,
+          approvalOptions.approvalRequestId,
+        ],
+      );
+      if (updatedRequest.changes !== 1) {
+        const error = createHttpError(409, "This large-order request has already been resolved.");
+        error.code = "ORDER_APPROVAL_ALREADY_RESOLVED";
+        throw error;
+      }
+
+      await run(
+        `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          "ORDER",
+          "LARGE_ORDER_APPROVED",
+          approvalOptions.actor?.id || null,
+          approvalOptions.actor?.name || "Payment Counter",
+          String(approvalOptions.approvalRequestId),
+          `Order #${orderId}`,
+          JSON.stringify({
+            order_id: orderId,
+            request_id: approvalOptions.approvalRequestId,
+            items: items.map((item) => ({
+              menu_item_id: item.menu_item_id,
+              quantity: item.quantity,
+            })),
+            stock_shortages: shortages,
+            stock_override: shortages.length > 0,
+          }),
+        ],
+      );
     }
 
     await run("COMMIT");
@@ -652,7 +771,10 @@ const markOrderPaid = async (orderId) => {
 };
 
 module.exports = {
+  LARGE_ORDER_CONFIRMATION,
+  STOCK_SHORTAGE_CONFIRMATION,
   createOrder,
+  findRecipeStockShortagesForItems,
   getOrder,
   getOrders,
   updateOrderStatus,

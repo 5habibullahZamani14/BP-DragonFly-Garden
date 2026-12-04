@@ -43,7 +43,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Eye, EyeOff, LogOut, SplitSquareHorizontal, Bell, CheckCircle2, Plus, Trash2, AlertCircle, MessageSquare, Star } from "lucide-react";
+import { Eye, EyeOff, LogOut, SplitSquareHorizontal, Bell, CheckCircle2, Plus, Minus, Trash2, AlertCircle, MessageSquare, Star } from "lucide-react";
+import { calculateBillTotalCents } from "@/lib/billingMath";
 import {
   fetchUnpaidOrders,
   fetchPaidOrders,
@@ -61,6 +62,7 @@ import {
   acknowledgeStaffAssistanceRequest,
   cancelOrder,
   submitFeedback,
+  updateOrderItemQuantity,
 } from "@/lib/api";
 import type { MenuItem, OrderType, PaymentOrder, StaffAssistanceRequest } from "@/lib/api";
 import { useWebSocket } from "@/lib/useWebSocket";
@@ -68,6 +70,7 @@ import { safeConsoleError } from "@/lib/safeConsole";
 import { HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
 import { PosOrderModal } from "./PosOrderModal";
+import { LargeOrderApprovalPanel } from "./LargeOrderApprovalPanel";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -187,18 +190,20 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   const [isSplitMode, setIsSplitMode] = useState(false);
   const [orderToCancelId, setOrderToCancelId] = useState<number | null>(null);
   const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
+  const [itemToRemove, setItemToRemove] = useState<{
+    orderId: number;
+    orderItemId: number;
+    itemName: string;
+    quantity: number;
+  } | null>(null);
 
-  useEffect(() => {
-    if (isSplitMode && selectedOrder) {
-      const splitSubtotal = selectedOrder.items.reduce((sum, item) => {
-        const selectedQty = splitItemsQuantities[item.id] || 0;
-        return sum + ((item.price_at_order_time ?? 0) * selectedQty);
-      }, 0);
-      const service = splitSubtotal * (selectedOrder.service_charge_rate || 0);
-      const tax = (splitSubtotal + service) * (selectedOrder.vat_rate || 0);
-      setPaymentAmount((splitSubtotal + service + tax).toFixed(2));
-    }
-  }, [splitItemsQuantities, isSplitMode, selectedOrder]);
+  const splitSubtotalCents = selectedOrder?.items.reduce((sum, item) => {
+    const selectedQuantity = splitItemsQuantities[item.id] || 0;
+    return sum + Math.round((item.price_at_order_time ?? 0) * 100) * selectedQuantity;
+  }, 0) ?? 0;
+  const splitTotalCents = selectedOrder
+    ? calculateBillTotalCents(splitSubtotalCents, selectedOrder.service_charge_rate, selectedOrder.vat_rate)
+    : 0;
 
   const setSplitItemQuantity = (itemId: number, quantity: number) => {
     setSplitItemsQuantities(prev => {
@@ -208,6 +213,39 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
       }
       return { ...prev, [itemId]: quantity };
     });
+  };
+
+  const handleUpdateOrderItemQuantity = async (
+    orderId: number,
+    orderItemId: number,
+    quantity: number,
+  ) => {
+    if (!loggedInEmployee) return;
+    setIsProcessing(true);
+    try {
+      const updatedOrder = await updateOrderItemQuantity(qrCode, orderId, orderItemId, quantity, {
+        employee_id: loggedInEmployee.id,
+        employee_name: loggedInEmployee.name,
+      });
+      if (!updatedOrder) {
+        throw new Error("The server did not return the updated order.");
+      }
+
+      if (updatedOrder.payment_status === "cancelled" || updatedOrder.payment_status === "paid") {
+        setUnpaidOrders((orders) => orders.filter((order) => order.id !== orderId));
+        if (updatedOrder.payment_status === "paid") {
+          setPaidOrders((orders) => [updatedOrder, ...orders.filter((order) => order.id !== orderId)]);
+        }
+      } else {
+        setUnpaidOrders((orders) => orders.map((order) => order.id === orderId ? updatedOrder : order));
+      }
+      setSelectedOrder((order) => order?.id === orderId ? updatedOrder : order);
+      notify("success", t("payment.orderItemUpdated", "Order item updated"));
+    } catch (error) {
+      notify("error", getErrorMessage(error, t("payment.failedUpdateOrderItem", "Could not update order item")));
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const [currentMinute, setCurrentMinute] = useState(() => {
@@ -929,6 +967,8 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
           </div>
         </div>
 
+        <LargeOrderApprovalPanel qrCode={qrCode} notify={notify} />
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           <section id="unpaid-orders-section" className="scroll-mt-20 space-y-4">
             <h2 className="font-1 text-2xl font-semibold text-foreground">{t("payment.unpaidOrders")}</h2>
@@ -992,7 +1032,38 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                           <li key={`${item.id || item.item_name}-${index}`} className="flex flex-col border-b border-gray-100 pb-1 last:border-0 last:pb-0">
                             <div className="flex justify-between items-start">
                               <span className="font-medium">{item.quantity}x {item.item_name}</span>
-                              <span className="text-sm text-gray-600 font-mono">RM {((item.price_at_order_time ?? 0) * item.quantity).toFixed(2)}</span>
+                              <div className="flex items-center gap-1">
+                                <span className="text-sm text-gray-600 font-mono mr-1">RM {((item.price_at_order_time ?? 0) * item.quantity).toFixed(2)}</span>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7"
+                                  disabled={isProcessing || item.quantity <= 1}
+                                  aria-label={t("payment.decreaseOrderItemLabel", { itemName: item.item_name, defaultValue: `Decrease ${item.item_name} quantity` })}
+                                  title={t("payment.decreaseOrderItem", "Decrease quantity by one")}
+                                  onClick={() => handleUpdateOrderItemQuantity(order.id, item.id, item.quantity - 1)}
+                                >
+                                  <Minus className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-red-600 hover:text-red-700"
+                                  disabled={isProcessing}
+                                  aria-label={t("payment.removeOrderItemLabel", { itemName: item.item_name, defaultValue: `Remove ${item.item_name} from order` })}
+                                  title={t("payment.removeOrderItem", "Remove this item line")}
+                                  onClick={() => setItemToRemove({
+                                    orderId: order.id,
+                                    orderItemId: item.id,
+                                    itemName: item.item_name,
+                                    quantity: item.quantity,
+                                  })}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
                             </div>
                             {item.notes && (
                               <span className="text-xs text-gray-500 italic pl-4">
@@ -1023,10 +1094,13 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                       <div className="border-t border-gray-200 pt-4 space-y-1 text-sm text-gray-600">
                         <div className="flex justify-between"><p>{t("customer.subtotal")}:</p><p>RM {order.total_price.toFixed(2)}</p></div>
                         {(order.service_charge_rate || 0) > 0 && (
-                          <div className="flex justify-between"><p>{t("customer.serviceCharge")} ({(order.service_charge_rate || 0) * 100}%):</p><p>RM {(order.total_price * (order.service_charge_rate || 0)).toFixed(2)}</p></div>
+                          <div className="flex justify-between"><p>{t("customer.serviceCharge")} ({order.service_charge_rate * 100}%):</p><p>RM {order.service_charge_amount.toFixed(2)}</p></div>
                         )}
                         {(order.vat_rate || 0) > 0 && (
-                          <div className="flex justify-between"><p>{t("customer.sst")} ({(order.vat_rate || 0) * 100}%):</p><p>RM {(order.total_price * (1 + (order.service_charge_rate || 0)) * order.vat_rate).toFixed(2)}</p></div>
+                          <div className="flex justify-between"><p>{t("customer.sst")} ({order.vat_rate * 100}%):</p><p>RM {order.vat_amount.toFixed(2)}</p></div>
+                        )}
+                        {order.rounding_amount !== 0 && (
+                          <div className="flex justify-between"><p>{t("payment.rounding", "Rounding")}:</p><p>RM {order.rounding_amount.toFixed(2)}</p></div>
                         )}
                         <div className="flex justify-between font-bold text-gray-900 text-lg mt-2 pt-2 border-t border-gray-200">
                           <p>{t("customer.total")}:</p><p>RM {order.total_with_vat.toFixed(2)}</p>
@@ -1169,6 +1243,12 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                   </div>
                                 )}
                               </div>
+                              {isSplitMode ? (
+                                <div className="space-y-1 rounded-md border border-blue-200 bg-blue-50 p-3">
+                                  <p className="text-sm text-blue-800">{t("payment.splitChargeAmount", "Amount charged for selected items (includes service charge, SST, and 5 sen rounding)")}</p>
+                                  <p className="text-xl font-bold text-blue-950">RM {(splitTotalCents / 100).toFixed(2)}</p>
+                                </div>
+                              ) : (
                               <div className="space-y-2 pt-2 border-t border-gray-200">
                                 <Label htmlFor="amount">{t("payment.tendered")}</Label>
                                 <Input 
@@ -1205,6 +1285,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                   </p>
                                 )}
                               </div>
+                              )}
                             </div>
 
                             <div className="flex flex-col sm:flex-row gap-3 pt-4">
@@ -1397,6 +1478,41 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={handleCancelOrder} className="bg-red-600 hover:bg-red-700">
               {t("payment.confirmCancel")}
+            </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(itemToRemove)}
+        onOpenChange={(open) => {
+          if (!open) setItemToRemove(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("payment.confirmRemoveOrderItemTitle", "Remove order item?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {itemToRemove && t("payment.confirmRemoveOrderItem", {
+                itemName: itemToRemove.itemName,
+                quantity: itemToRemove.quantity,
+                defaultValue: `Remove all ${itemToRemove.quantity} × ${itemToRemove.itemName} from this order? If it is the last item, the unpaid order will be cancelled.`,
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex gap-3 justify-end">
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isProcessing}
+              className="bg-red-600 hover:bg-red-700"
+              onClick={() => {
+                if (itemToRemove) {
+                  void handleUpdateOrderItemQuantity(itemToRemove.orderId, itemToRemove.orderItemId, 0);
+                }
+                setItemToRemove(null);
+              }}
+            >
+              {t("payment.confirmRemoveOrderItemButton", "Remove item")}
             </AlertDialogAction>
           </div>
         </AlertDialogContent>

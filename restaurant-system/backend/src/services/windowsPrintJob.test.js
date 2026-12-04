@@ -104,6 +104,38 @@ test("Windows print job rejects spooler errors and success without confirmation"
   }
 });
 
+test("Windows receipt jobs prepare and draw embedded custom ticket images", async () => {
+  const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "dragonfly-print-test-"));
+  let script;
+  let imagePrepared = false;
+  try {
+    await submitWindowsPrintJob(
+      "Title\n[IMAGE:0]\n",
+      "USB Printer",
+      "receipt.txt",
+      {
+        images: [Buffer.from("image-data")],
+        interpretAlignmentTags: true,
+        tempDirectory,
+        spawnProcess: (_executable, args) => {
+          script = args[4];
+          imagePrepared = fs.readdirSync(tempDirectory)
+            .some(file => file.startsWith("dragonfly-ticket-image-") && file.endsWith(".png"));
+          return createChildProcess(0, "DRAGONFLY_PRINT_JOB_SUBMITTED\r\n");
+        }
+      }
+    );
+
+    assert.ok(imagePrepared);
+    assert.ok(script.includes("$line.StartsWith('[IMAGE:')"));
+    assert.ok(script.includes("$isCustomImage = $true"));
+    assert.ok(script.includes("$eventArgs.Graphics.DrawImage($customImage, $imageBounds)"));
+    assert.deepEqual(fs.readdirSync(tempDirectory), []);
+  } finally {
+    fs.rmSync(tempDirectory, { recursive: true, force: true });
+  }
+});
+
 test("Windows receipt jobs render final-receipt logo, QR, and aligned amount rows", async () => {
   const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "dragonfly-print-test-"));
   let script;
@@ -111,7 +143,7 @@ test("Windows receipt jobs render final-receipt logo, QR, and aligned amount row
   let logoImagePrepared = false;
   try {
     await submitWindowsPrintJob(
-        "[LOGO]\n[BRAND]BP DRAGONFLY GARDEN\n[BOLD][CENTER]NEW ORDER\n[THIN_RULE]\n[CHECKITEM]1 x Sample item\n[ITEMDETAIL]Note: no onion\n[ROW]TOTAL\tRM 5.00\n[TOTAL][ROW]TOTAL DUE\tRM 5.00\n[THICK_RULE]\n[QRCODE]https://www.facebook.com/BPDragonflyGarden/\n",
+        "[LOGO]\n[BRAND]BP DRAGONFLY GARDEN\n[BOLD][CENTER]NEW ORDER\n[ITALIC]Italic note\n[THIN_RULE]\n[CHECKITEM]1 x Sample item\n[ITEMDETAIL]Note: no onion\n[ROW]TOTAL\tRM 5.00\n[TOTAL][ROW]TOTAL DUE\tRM 5.00\n[THICK_RULE]\n[QRCODE]https://www.facebook.com/BPDragonflyGarden/\n",
       "USB Printer",
       "receipt.txt",
       {
@@ -137,6 +169,7 @@ test("Windows receipt jobs render final-receipt logo, QR, and aligned amount row
     assert.ok(script.includes("$line.StartsWith('[ROW]')"));
     assert.ok(script.includes("$line.StartsWith('[TOTAL]')"));
     assert.ok(script.includes("$line.StartsWith('[QRCODE]')"));
+    assert.ok(script.includes("$line.StartsWith('[ITALIC]')"));
     assert.ok(script.includes("$line.StartsWith('[CHECKITEM]')"));
     assert.ok(script.includes("$line.StartsWith('[ITEMDETAIL]')"));
     assert.ok(!script.includes("$line.Trim() -ieq 'BP DRAGONFLY GARDEN'"));

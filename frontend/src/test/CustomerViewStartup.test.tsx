@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   fetchMyFeedback: vi.fn(),
   fetchRecommendations: vi.fn(),
   placeOrder: vi.fn(),
+  requestLargeOrderApproval: vi.fn(),
   refreshOrder: vi.fn(),
   customerArchiveOrder: vi.fn(),
   fetchCustomerArchivedOrders: vi.fn(),
@@ -182,5 +183,95 @@ describe("customer ordering startup", () => {
       expect(screen.getAllByRole("status", { name: "3 in cart" })).toHaveLength(2);
     });
     expect(within(recommendedCard).getByRole("status", { name: "3 in cart" })).toHaveTextContent("3");
+  });
+
+  it("allows a bounded direct quantity entry for exceptional-order review", async () => {
+    mocks.fetchMenu.mockResolvedValue([{
+      id: 8,
+      name: "Bulk order dish",
+      description: "A test menu item",
+      price: 8,
+      category_id: 1,
+      category_name: "Mains",
+      image_url: "/bulk-order-dish.jpg",
+      is_available: true,
+      is_popular: false,
+      is_promo: false,
+      promo_label: null,
+      promo_affects_price: false,
+      promo_discount_percent: null,
+      option_groups: [],
+    }]);
+    mocks.fetchRecommendations.mockResolvedValue([]);
+    mocks.fetchTable.mockResolvedValue({ id: 8, table_number: "8" });
+    mocks.fetchActiveOrdersForTable.mockResolvedValue([]);
+    mocks.fetchMyFeedback.mockResolvedValue([]);
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"f".repeat(64)}`}
+        tableStorageKey={`table-${"f".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    const itemHeading = (await screen.findAllByRole("heading", { name: "Bulk order dish" }))[0];
+    const itemCard = itemHeading.closest("article");
+    if (!itemCard) throw new Error("Bulk order menu card was not rendered.");
+    fireEvent.click(within(itemCard).getByRole("button", { name: "Add Bulk order dish" }));
+    fireEvent.click(await screen.findByRole("button", { name: /View Cart/ }));
+
+    const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Bulk order dish" });
+    fireEvent.change(quantity, { target: { value: "200" } });
+
+    expect(quantity).toHaveValue(200);
+    expect(quantity).toHaveAttribute("max", "1000");
+  });
+
+  it("keeps unavailable items visible with a sold-out mark and prevents adding them", async () => {
+    mocks.fetchMenu.mockResolvedValue([{
+      id: 4,
+      name: "Sold-out soup",
+      description: "A test menu item",
+      price: 8,
+      category_id: 1,
+      category_name: "Mains",
+      image_url: "/sold-out-soup.jpg",
+      is_available: false,
+      is_sold_out: true,
+      is_popular: false,
+      is_promo: false,
+      promo_label: null,
+      promo_affects_price: false,
+      promo_discount_percent: null,
+      option_groups: [],
+    }]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"e".repeat(64)}`}
+        tableStorageKey={`table-${"e".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    const heading = (await screen.findAllByRole("heading", { name: "Sold-out soup" }))[0];
+    const card = heading.closest("article");
+    if (!card) throw new Error("Sold-out recommendation card was not rendered.");
+
+    expect(card).toHaveTextContent("Sold Out");
+    const addButton = within(card).getByRole("button", { name: "Sold Out Sold-out soup" });
+    expect(addButton).toBeDisabled();
+    fireEvent.click(addButton);
+
+    expect(screen.queryByRole("status", { name: "1 in cart" })).not.toBeInTheDocument();
+    expect(mocks.fetchMenu).toHaveBeenCalledWith(true, expect.any(Number));
   });
 });

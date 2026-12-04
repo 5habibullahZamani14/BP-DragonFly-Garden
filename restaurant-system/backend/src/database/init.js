@@ -190,6 +190,28 @@ const initializeDatabase = async () => {
     )
   `);
 
+  await run(`
+    CREATE TABLE IF NOT EXISTS order_approval_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      table_id INTEGER NOT NULL,
+      request_data TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected')),
+      requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME,
+      reviewed_by_id TEXT,
+      reviewed_by_name TEXT,
+      order_id INTEGER,
+      FOREIGN KEY (table_id) REFERENCES tables(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+    )
+  `);
+  await run(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_order_approval_one_pending_per_table
+    ON order_approval_requests (table_id)
+    WHERE status = 'pending'
+  `);
+
   /* Payment methods are the accepted ways to pay (Cash, Card, eWallet, etc.). */
   await run(`
     CREATE TABLE IF NOT EXISTS payment_methods (
@@ -685,6 +707,8 @@ const initializeDatabase = async () => {
   await ensureIndex("idx_orders_status_created", "orders", "status, created_at");
   await ensureIndex("idx_order_items_order", "order_items", "order_id");
   await ensureIndex("idx_order_items_menu_item", "order_items", "menu_item_id");
+  await ensureIndex("idx_order_approval_requests_pending", "order_approval_requests", "status, requested_at");
+  await ensureIndex("idx_order_approval_requests_table", "order_approval_requests", "table_id, status");
   await ensureIndex("idx_tables_qr_code", "tables", "qr_code");
   await ensureIndex("idx_payments_order", "payments", "order_id, payment_date DESC");
   await ensureIndex("idx_payment_logs_order", "payment_logs", "order_id, timestamp DESC");

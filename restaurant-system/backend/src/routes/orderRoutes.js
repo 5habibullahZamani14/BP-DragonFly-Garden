@@ -23,6 +23,9 @@ const db = require("../database/db");
 const feedbackController = require("../controllers/feedbackController");
 const {
   createOrder,
+  findRecipeStockShortagesForItems,
+  LARGE_ORDER_CONFIRMATION,
+  STOCK_SHORTAGE_CONFIRMATION,
   getOrder,
   getOrders,
   getActiveTableOrders,
@@ -33,6 +36,7 @@ const { fetchOrderWithPayments, processPayment } = require("../controllers/payme
 const {
   asyncHandler,
   validateOrderCreation,
+  validateOrderApprovalRequest,
   validateStatusUpdate,
   validateOrderIdParam,
   validateOrderQuery,
@@ -231,6 +235,261 @@ const orderRoutes = (broadcast) => {
     }
 
     res.status(201).json(req.customerTableId ? customerVisibleOrder(order) : order);
+  }));
+
+  router.post(
+    "/approval-requests",
+    requireCustomerTableToken,
+    validateOrderApprovalRequest,
+    asyncHandler(async (req, res) => {
+      if (Number(req.body.table_id) !== req.customerTableId) {
+        throw createHttpError(403, "Order requests can only be made for the table whose QR code was scanned.");
+      }
+      if (req.body.parent_order_id) {
+        const parent = await get(
+          "SELECT id FROM orders WHERE id = ? AND table_id = ? AND payment_status = 'unpaid'",
+          [req.body.parent_order_id, req.customerTableId],
+        );
+        if (!parent) throw createHttpError(404, "The order to add to was not found for this table.");
+      }
+
+      const pendingRequest = await get(
+        "SELECT id FROM order_approval_requests WHERE table_id = ? AND status = 'pending'",
+        [req.customerTableId],
+      );
+      if (pendingRequest) {
+        const error = createHttpError(409, "A large order from this table is already awaiting staff review.");
+        error.code = "ORDER_APPROVAL_ALREADY_PENDING";
+        throw error;
+      }
+
+      const menuItemIds = [...new Set(req.body.items.map((item) => item.menu_item_id))];
+      const menuItems = await all(
+        `SELECT id, name, is_available FROM menu_items WHERE id IN (${menuItemIds.map(() => "?").join(", ")})`,
+        menuItemIds,
+      );
+      const menuItemsById = new Map(menuItems.map((item) => [item.id, item]));
+      for (const item of req.body.items) {
+        const menuItem = menuItemsById.get(item.menu_item_id);
+        if (!menuItem) throw createHttpError(404, "Menu item not found.");
+        if (!menuItem.is_available) {
+          throw createHttpError(409, `${menuItem.name} is currently unavailable.`);
+        }
+      }
+
+      const shortages = await findRecipeStockShortagesForItems(req.body.items);
+
+      const table = await get("SELECT table_number FROM tables WHERE id = ?", [req.customerTableId]);
+      let result;
+      await run("BEGIN TRANSACTION");
+      try {
+        result = await run(
+          `INSERT INTO order_approval_requests (table_id, request_data)
+           VALUES (?, ?)`,
+          [req.customerTableId, JSON.stringify(req.body)],
+        );
+        await logArchive(
+          "LARGE_ORDER_REQUESTED",
+          result.id,
+          table?.table_number || `Table ${req.customerTableId}`,
+          {
+            table_id: req.customerTableId,
+            items: req.body.items.map((item) => ({
+              menu_item_id: item.menu_item_id,
+              quantity: item.quantity,
+            })),
+            stock_shortages: shortages,
+          },
+          { id: `table-${req.customerTableId}`, name: `Customer at ${table?.table_number || `Table ${req.customerTableId}`}` },
+        );
+        await run("COMMIT");
+      } catch (error) {
+        try {
+          await run("ROLLBACK");
+        } catch (rollbackError) {
+          console.error("Could not roll back large-order request:", rollbackError);
+        }
+        if (error?.code !== "SQLITE_CONSTRAINT") throw error;
+        const duplicateError = createHttpError(409, "A large order from this table is already awaiting staff review.");
+        duplicateError.code = "ORDER_APPROVAL_ALREADY_PENDING";
+        throw duplicateError;
+      }
+
+      const request = await get(
+        "SELECT id, table_id, status, requested_at FROM order_approval_requests WHERE id = ?",
+        [result.id],
+      );
+      broadcast({ type: "ORDER_APPROVAL_REQUEST", payload: request });
+      res.status(202).json(request);
+    }),
+  );
+
+  router.get("/approval-requests", requirePaymentToken, asyncHandler(async (_req, res) => {
+    const requests = await all(
+      `SELECT r.id, r.table_id, t.table_number, r.request_data, r.requested_at
+         FROM order_approval_requests r
+         JOIN tables t ON t.id = r.table_id
+        WHERE r.status = 'pending'
+        ORDER BY r.requested_at ASC, r.id ASC`,
+    );
+
+    const response = await Promise.all(requests.map(async (request) => {
+      let requestData;
+      try {
+        requestData = JSON.parse(request.request_data);
+      } catch {
+        throw createHttpError(500, `Could not read the data for large-order request ${request.id}.`);
+      }
+
+      const itemIds = [...new Set(requestData.items.map((item) => item.menu_item_id))];
+      const menuItems = await all(
+        `SELECT id, name FROM menu_items WHERE id IN (${itemIds.map(() => "?").join(", ")})`,
+        itemIds,
+      );
+      const namesById = new Map(menuItems.map((item) => [item.id, item.name]));
+      const shortages = await findRecipeStockShortagesForItems(requestData.items);
+      return {
+        id: request.id,
+        table_id: request.table_id,
+        table_number: request.table_number,
+        requested_at: request.requested_at,
+        items: requestData.items.map((item) => ({
+          ...item,
+          item_name: namesById.get(item.menu_item_id) || "Unavailable menu item",
+        })),
+        shortages,
+        required_confirmation: shortages.length > 0
+          ? STOCK_SHORTAGE_CONFIRMATION
+          : LARGE_ORDER_CONFIRMATION,
+      };
+    }));
+
+    res.json(response);
+  }));
+
+  router.post("/approval-requests/:id/approve", requirePaymentToken, asyncHandler(async (req, res) => {
+    const requestId = Number(req.params.id);
+    if (!Number.isSafeInteger(requestId) || requestId <= 0) {
+      throw createHttpError(400, "Invalid order approval request ID.");
+    }
+
+    const request = await get(
+      "SELECT id, request_data FROM order_approval_requests WHERE id = ? AND status = 'pending'",
+      [requestId],
+    );
+    if (!request) {
+      const error = createHttpError(409, "This large-order request is no longer pending.");
+      error.code = "ORDER_APPROVAL_ALREADY_RESOLVED";
+      throw error;
+    }
+
+    let orderData;
+    try {
+      orderData = JSON.parse(request.request_data);
+    } catch {
+      throw createHttpError(500, `Could not read the data for large-order request ${requestId}.`);
+    }
+
+    const { order, isAddOn, newItems } = await createOrder(orderData, {
+      approvalRequestId: requestId,
+      confirmationText: req.body?.confirmation_text,
+      actor: { id: req.user.id, name: req.user.name },
+    });
+    broadcast({ type: "NEW_ORDER", payload: order });
+    broadcast({
+      type: "ORDER_APPROVAL_RESOLVED",
+      payload: { id: requestId, table_id: order.table_id, status: "approved" },
+    });
+    broadcast({ type: "MENU_UPDATE", payload: { reason: "order_inventory" } });
+
+    (async () => {
+      try {
+        const copyCounts = await printerService.getReceiptCopyCounts();
+        const itemsToPrint = isAddOn ? newItems : order.items;
+        const customerCopies = isAddOn ? copyCounts.addon_customer : copyCounts.order_customer;
+        const kitchenCopies = isAddOn ? copyCounts.addon_kitchen : copyCounts.order_kitchen;
+        await printCopies(customerCopies, () =>
+          printerService.printChecklistTicket(order, itemsToPrint, isAddOn, 1)
+        );
+        await printCopies(kitchenCopies, () =>
+          printerService.printChecklistTicket(order, itemsToPrint, isAddOn, 2)
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`Printer failed for approved order ${order.id}:`, message);
+        try {
+          broadcast({
+            type: "PRINT_JOB_REVIEW_REQUIRED",
+            payload: {
+              orderId: order.id,
+              message,
+              submissionStarted: err?.printerSubmissionStarted === true,
+            },
+          });
+        } catch (broadcastError) {
+          console.error("Could not notify managers about the printer failure:", broadcastError);
+        }
+      }
+    })();
+
+    res.json({ order, requestId });
+  }));
+
+  router.post("/approval-requests/:id/reject", requirePaymentToken, asyncHandler(async (req, res) => {
+    const requestId = Number(req.params.id);
+    if (!Number.isSafeInteger(requestId) || requestId <= 0) {
+      throw createHttpError(400, "Invalid order approval request ID.");
+    }
+
+    const request = await get(
+      "SELECT id, table_id FROM order_approval_requests WHERE id = ? AND status = 'pending'",
+      [requestId],
+    );
+    if (!request) {
+      const error = createHttpError(409, "This large-order request is no longer pending.");
+      error.code = "ORDER_APPROVAL_ALREADY_RESOLVED";
+      throw error;
+    }
+
+    await run("BEGIN TRANSACTION");
+    try {
+      const result = await run(
+        `UPDATE order_approval_requests
+            SET status = 'rejected',
+                reviewed_at = CURRENT_TIMESTAMP,
+                reviewed_by_id = ?,
+                reviewed_by_name = ?
+          WHERE id = ? AND status = 'pending'`,
+        [req.user.id, req.user.name, requestId],
+      );
+      if (result.changes !== 1) {
+        const error = createHttpError(409, "This large-order request is no longer pending.");
+        error.code = "ORDER_APPROVAL_ALREADY_RESOLVED";
+        throw error;
+      }
+
+      await logArchive(
+        "LARGE_ORDER_REJECTED",
+        requestId,
+        `Order approval request #${requestId}`,
+        { table_id: request.table_id },
+        { id: req.user.id, name: req.user.name },
+      );
+      await run("COMMIT");
+    } catch (error) {
+      try {
+        await run("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Could not roll back large-order rejection:", rollbackError);
+      }
+      throw error;
+    }
+
+    broadcast({
+      type: "ORDER_APPROVAL_RESOLVED",
+      payload: { id: requestId, table_id: request.table_id, status: "rejected" },
+    });
+    res.json({ id: requestId, status: "rejected" });
   }));
 
   /*

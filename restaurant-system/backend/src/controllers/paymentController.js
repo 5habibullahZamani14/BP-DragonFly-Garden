@@ -18,6 +18,7 @@
 
 const db = require("../database/db");
 const { createHttpError } = require("../middleware/validation");
+const { toCents, calculateBillFromCents } = require("../utils/billingMath");
 
 /* Standard Promise wrappers for the three SQLite operations used in this file. */
 const all = (sql, params = []) =>
@@ -83,8 +84,7 @@ const fetchOrderWithPayments = async (orderId) => {
         o.customer_phone,
         o.collection_time,
         o.delivery_address,
-        o.daily_ticket_number,
-        (o.total_price * (1 + o.service_charge_rate) * (1 + o.vat_rate)) AS total_with_vat
+        o.daily_ticket_number
       FROM orders o
       INNER JOIN tables t ON t.id = o.table_id
       WHERE o.id = ?
@@ -119,6 +119,7 @@ const fetchOrderWithPayments = async (orderId) => {
     `
       SELECT
         p.id,
+        p.payment_method_id,
         p.amount_paid,
         p.payment_date,
         p.employee_id,
@@ -132,17 +133,23 @@ const fetchOrderWithPayments = async (orderId) => {
     [orderId]
   );
 
-  const toCents = (val) => Math.round(Number(val) * 100);
-
   const totalPaidCents = payments.reduce((sum, payment) => sum + toCents(payment.amount_paid), 0);
-  const totalWithVatCents = toCents(order.total_with_vat);
-  
+  const bill = calculateBillFromCents(
+    toCents(order.total_price),
+    order.service_charge_rate,
+    order.vat_rate,
+  );
+  const totalWithVatCents = bill.totalCents;
   const remainingCents = Math.max(0, totalWithVatCents - totalPaidCents);
 
   return {
     ...order,
     items,
     payments,
+    total_with_vat: totalWithVatCents / 100,
+    service_charge_amount: bill.serviceChargeCents / 100,
+    vat_amount: bill.vatCents / 100,
+    rounding_amount: bill.roundingCents / 100,
     total_paid: totalPaidCents / 100,
     remaining: remainingCents / 100
   };
@@ -157,35 +164,36 @@ const getBroadcast = () => broadcastFn;
  * processPayment records a payment transaction against an order. It validates
  * that the order is not already fully paid, that the payment method exists,
  * and that the amount is positive and does not exceed the remaining balance.
- * After inserting the payment row it recalculates payment_status:
- *   remaining ≤ 0.01 → paid  (the ≤ 0.01 tolerance handles floating-point rounding)
- *   remaining > 0.01 → partially_paid
+ * Payment records and balances are normalized to integer cents so settlement
+ * status is based on exact equality rather than floating-point tolerances.
  */
 const processPayment = async (orderId, paymentData) => {
   const { payment_method_id, amount_paid, employee_id, employee_name } = paymentData;
 
-  const order = await fetchOrderWithPayments(orderId);
-  if (!order) {
-    throw createHttpError(404, "Order not found");
-  }
-
-  if (order.payment_status === "paid") {
-    throw createHttpError(400, "Order is already fully paid");
-  }
-
-  const paymentMethod = await get(`SELECT id FROM payment_methods WHERE id = ?`, [payment_method_id]);
-  if (!paymentMethod) {
-    throw createHttpError(400, "Payment method not found");
-  }
-
-  const amount = Number(amount_paid);
-  if (amount <= 0 || amount > order.remaining) {
-    throw createHttpError(400, "Invalid payment amount");
-  }
-
-  await run("BEGIN TRANSACTION");
+  await run("BEGIN IMMEDIATE TRANSACTION");
 
   try {
+    const order = await fetchOrderWithPayments(orderId);
+    if (!order) {
+      throw createHttpError(404, "Order not found");
+    }
+
+    if (order.status === "cancelled" || order.payment_status === "paid" || order.payment_status === "cancelled") {
+      throw createHttpError(400, "Order is already settled or cancelled");
+    }
+
+    const paymentMethod = await get(`SELECT id FROM payment_methods WHERE id = ?`, [payment_method_id]);
+    if (!paymentMethod) {
+      throw createHttpError(400, "Payment method not found");
+    }
+
+    const amountCents = toCents(amount_paid);
+    const remainingCents = toCents(order.remaining);
+    if (amountCents <= 0 || amountCents > remainingCents) {
+      throw createHttpError(400, "Invalid payment amount");
+    }
+    const amount = amountCents / 100;
+
     await run(
       `
         INSERT INTO payments (order_id, payment_method_id, amount_paid, employee_id, employee_name)
@@ -194,12 +202,10 @@ const processPayment = async (orderId, paymentData) => {
       [orderId, payment_method_id, amount, employee_id, employee_name]
     );
 
-    const toCents = (val) => Math.round(Number(val) * 100);
-    const newTotalPaidCents = toCents(order.total_paid) + toCents(amount);
+    const newTotalPaidCents = toCents(order.total_paid) + amountCents;
     const newRemainingCents = toCents(order.total_with_vat) - newTotalPaidCents;
 
-    // Pro Way: Integer math means exact 0 balance, no more <= 0.01 floating point epsilon hacks!
-    const newStatus = newRemainingCents <= 0 ? "paid" : "partially_paid";
+    const newStatus = newRemainingCents === 0 ? "paid" : "partially_paid";
 
     if (newStatus === "paid") {
       await run(
@@ -239,55 +245,71 @@ const processPayment = async (orderId, paymentData) => {
 
 /*
  * splitPayment handles split payment: creates a new child order with selected items,
- * records a payment against the original order, removes split items from the original,
+ * records a payment against the split receipt, removes split items from the original,
  * and returns both the split receipt and the updated parent order.
  */
 const splitPayment = async (orderId, paymentData) => {
   const { payment_method_id, split_items, employee_id, employee_name } = paymentData;
 
-  const order = await fetchOrderWithPayments(orderId);
-  if (!order) {
-    throw createHttpError(404, "Order not found");
-  }
-
   if (!split_items || typeof split_items !== "object" || Object.keys(split_items).length === 0) {
     throw createHttpError(400, "At least one item must be selected for split payment");
   }
 
-  const paymentMethod = await get(`SELECT id FROM payment_methods WHERE id = ?`, [payment_method_id]);
-  if (!paymentMethod) {
-    throw createHttpError(400, "Payment method not found");
-  }
-
-  // Build a map of item id -> quantity to split
-  const itemsToSplit = {};
-  let splitSubtotalCents = 0;
-
-  for (const item of order.items) {
-    const qtyToSplit = split_items[item.id];
-    if (qtyToSplit !== undefined && qtyToSplit > 0) {
-      if (qtyToSplit > item.quantity) {
-        throw createHttpError(400, `Cannot split ${qtyToSplit} of item ${item.id} (only ${item.quantity} available)`);
-      }
-      itemsToSplit[item.id] = qtyToSplit;
-      splitSubtotalCents += Math.round(item.price_at_order_time * qtyToSplit * 100);
-    }
-  }
-
-  if (Object.keys(itemsToSplit).length === 0) {
-    throw createHttpError(400, "No valid items selected for split payment");
-  }
-
-  // Calculate split total with service and VAT using exact integer cents math.
-  const toCents = (val) => Math.round(Number(val) * 100);
-  const splitServiceCents = Math.round(splitSubtotalCents * (order.service_charge_rate || 0.1));
-  const splitTaxCents = Math.round((splitSubtotalCents + splitServiceCents) * (order.vat_rate || 0.06));
-  const splitTotalWithVatCents = splitSubtotalCents + splitServiceCents + splitTaxCents;
-  const splitTotalWithVat = splitTotalWithVatCents / 100;
-
-  await run("BEGIN TRANSACTION");
-
+  await run("BEGIN IMMEDIATE TRANSACTION");
   try {
+    const order = await fetchOrderWithPayments(orderId);
+    if (!order) {
+      throw createHttpError(404, "Order not found");
+    }
+    if (order.status === "cancelled" || order.payment_status === "paid" || order.payment_status === "cancelled") {
+      throw createHttpError(400, "Only unpaid or partially paid orders can be split");
+    }
+
+    const paymentMethod = await get(`SELECT id FROM payment_methods WHERE id = ?`, [payment_method_id]);
+    if (!paymentMethod) {
+      throw createHttpError(400, "Payment method not found");
+    }
+
+    const itemsToSplit = {};
+    let splitSubtotalCents = 0;
+    for (const [rawItemId, rawQuantity] of Object.entries(split_items)) {
+      const itemId = Number(rawItemId);
+      const quantity = Number(rawQuantity);
+      if (!Number.isSafeInteger(itemId) || itemId <= 0 || !Number.isSafeInteger(quantity) || quantity <= 0) {
+        throw createHttpError(400, "Split item IDs and quantities must be positive integers");
+      }
+      const item = order.items.find((candidate) => candidate.id === itemId);
+      if (!item) {
+        throw createHttpError(400, `Order item ${itemId} is not part of this order`);
+      }
+      if (quantity > item.quantity) {
+        throw createHttpError(400, `Cannot split ${quantity} of item ${itemId} (only ${item.quantity} available)`);
+      }
+      itemsToSplit[itemId] = quantity;
+      splitSubtotalCents += toCents(item.price_at_order_time) * quantity;
+    }
+
+    const splitBill = calculateBillFromCents(
+      splitSubtotalCents,
+      order.service_charge_rate,
+      order.vat_rate,
+    );
+    const splitTotalWithVat = splitBill.totalCents / 100;
+
+    const remainingSubtotalCents = order.items.reduce((sum, item) => {
+      const splitQuantity = itemsToSplit[item.id] || 0;
+      return sum + toCents(item.price_at_order_time) * (item.quantity - splitQuantity);
+    }, 0);
+    const remainingBill = calculateBillFromCents(
+      remainingSubtotalCents,
+      order.service_charge_rate,
+      order.vat_rate,
+    );
+    const totalPaidCents = toCents(order.total_paid);
+    if (totalPaidCents > remainingBill.totalCents) {
+      throw createHttpError(409, "The remaining order would be less than the amount already paid. Refund or reallocate the earlier payment before splitting these items.");
+    }
+
     // Generate split receipt ticket number
     const todayMaxRow = await get(`SELECT MAX(daily_ticket_number) as maxTicket FROM orders WHERE date(created_at, 'localtime') = date('now', 'localtime')`);
     const nextTicketNumber = (todayMaxRow && todayMaxRow.maxTicket) ? todayMaxRow.maxTicket + 1 : 1;
@@ -326,15 +348,6 @@ const splitPayment = async (orderId, paymentData) => {
       [splitOrderId, payment_method_id, splitTotalWithVat, employee_id, employee_name]
     );
 
-    // Record payment against original order
-    await run(
-      `
-        INSERT INTO payments (order_id, payment_method_id, amount_paid, employee_id, employee_name)
-        VALUES (?, ?, ?, ?, ?)
-      `,
-      [orderId, payment_method_id, splitTotalWithVat, employee_id, employee_name]
-    );
-
     // Update original order: reduce quantities of split items, delete if quantity becomes 0
     for (const [itemId, qtyToSplit] of Object.entries(itemsToSplit)) {
       const item = order.items.find(i => i.id === parseInt(itemId, 10));
@@ -353,24 +366,12 @@ const splitPayment = async (orderId, paymentData) => {
       }
     }
 
-    // Recalculate original order total
-    const remainingItems = await all(
-      `SELECT price_at_order_time, quantity FROM order_items WHERE order_id = ?`,
-      [orderId]
-    );
-
-    const newTotalCents = remainingItems.reduce((sum, item) => {
-      return sum + Math.round(item.price_at_order_time * item.quantity * 100);
-    }, 0);
-
-    const newTotal = newTotalCents / 100;
-
-    // Update original order status based on remaining balance
-    const toCentsFn = (val) => Math.round(Number(val) * 100);
-    const newTotalWithVatCents = toCentsFn(newTotal * (1 + (order.service_charge_rate || 0.1)) * (1 + (order.vat_rate || 0.06)));
-    const totalPaidCents = toCentsFn(order.total_paid) + toCentsFn(splitTotalWithVat);
-    const newRemainingCents = newTotalWithVatCents - totalPaidCents;
-    const newPaymentStatus = newRemainingCents <= 0 ? "paid" : "partially_paid";
+    const newTotal = remainingSubtotalCents / 100;
+    const newPaymentStatus = totalPaidCents === remainingBill.totalCents
+      ? "paid"
+      : totalPaidCents > 0
+        ? "partially_paid"
+        : "unpaid";
 
     if (newPaymentStatus === "paid") {
       await run(
@@ -400,6 +401,19 @@ const splitPayment = async (orderId, paymentData) => {
       ["ORDER", "SPLIT_PAYMENT", employee_name || "Employee", orderId.toString(), `Order #${orderId} → Split Receipt #${splitOrderId}`, JSON.stringify({ Split_Amount: `RM ${splitTotalWithVat.toFixed(2)}`, Method: methodName, Items_Count: Object.keys(itemsToSplit).length })]
     );
 
+    await run(
+      `INSERT INTO payment_logs (order_id, action, old_value, new_value, employee_id, employee_name)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        orderId,
+        "items_split",
+        JSON.stringify(order.items.map(({ id, quantity }) => ({ order_item_id: id, quantity }))),
+        JSON.stringify({ split_receipt_id: splitOrderId, split_items: itemsToSplit }),
+        employee_id,
+        employee_name,
+      ]
+    );
+
     await run("COMMIT");
 
     // Return both orders
@@ -411,6 +425,137 @@ const splitPayment = async (orderId, paymentData) => {
     await run("ROLLBACK");
     throw error;
   }
+};
+
+const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee) => {
+  const { employee_id, employee_name } = employee;
+  await run("BEGIN IMMEDIATE TRANSACTION");
+
+  try {
+    const order = await fetchOrderWithPayments(orderId);
+    if (!order) {
+      throw createHttpError(404, "Order not found");
+    }
+    if (order.status === "cancelled" || !["unpaid", "partially_paid"].includes(order.payment_status)) {
+      throw createHttpError(400, "Only unpaid or partially paid orders can be changed");
+    }
+
+    const item = order.items.find((candidate) => candidate.id === orderItemId);
+    if (!item) {
+      throw createHttpError(404, "Order item not found");
+    }
+    if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity >= item.quantity) {
+      throw createHttpError(400, "The new quantity must be a non-negative integer lower than the current quantity");
+    }
+
+    const remainingSubtotalCents = order.items.reduce((sum, line) => {
+      const nextQuantity = line.id === item.id ? quantity : line.quantity;
+      return sum + toCents(line.price_at_order_time) * nextQuantity;
+    }, 0);
+    const nextBill = calculateBillFromCents(
+      remainingSubtotalCents,
+      order.service_charge_rate,
+      order.vat_rate,
+    );
+    const totalPaidCents = toCents(order.total_paid);
+    if (totalPaidCents > nextBill.totalCents) {
+      throw createHttpError(409, "This change would make the order total less than the amount already paid. Refund or reallocate the earlier payment first.");
+    }
+
+    if (quantity === 0) {
+      await run(`DELETE FROM order_items WHERE id = ? AND order_id = ?`, [item.id, orderId]);
+    } else {
+      await run(`UPDATE order_items SET quantity = ? WHERE id = ? AND order_id = ?`, [quantity, item.id, orderId]);
+    }
+
+    const orderWillBeEmpty = quantity === 0 && order.items.length === 1;
+    const newPaymentStatus = totalPaidCents === nextBill.totalCents
+      ? "paid"
+      : totalPaidCents > 0
+        ? "partially_paid"
+        : "unpaid";
+
+    if (orderWillBeEmpty) {
+      await run(
+        `UPDATE orders
+         SET status = 'cancelled', payment_status = 'cancelled',
+             customer_archived_at = CURRENT_TIMESTAMP, kitchen_archived_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [orderId]
+      );
+      await run(
+        `INSERT INTO archived_orders
+         (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, order_data)
+         VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?)`,
+        [
+          orderId,
+          order.table_id,
+          order.total_price,
+          order.vat_rate,
+          order.service_charge_rate,
+          order.created_at,
+          order.daily_ticket_number,
+          JSON.stringify({ ...order, status: "cancelled", payment_status: "cancelled" }),
+        ]
+      );
+    } else if (newPaymentStatus === "paid") {
+      await run(
+        `UPDATE orders
+         SET total_price = ?, payment_status = ?,
+             customer_archived_at = CURRENT_TIMESTAMP, kitchen_archived_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [remainingSubtotalCents / 100, newPaymentStatus, orderId]
+      );
+    } else {
+      await run(
+        `UPDATE orders SET total_price = ?, payment_status = ? WHERE id = ?`,
+        [remainingSubtotalCents / 100, newPaymentStatus, orderId]
+      );
+    }
+
+    const oldValue = {
+      order_item_id: item.id,
+      menu_item_id: item.menu_item_id,
+      item_name: item.item_name,
+      quantity: item.quantity,
+    };
+    const newValue = {
+      order_item_id: item.id,
+      menu_item_id: item.menu_item_id,
+      item_name: item.item_name,
+      quantity,
+      order_cancelled: orderWillBeEmpty,
+    };
+    await run(
+      `INSERT INTO payment_logs (order_id, action, old_value, new_value, employee_id, employee_name)
+       VALUES (?, 'order_item_quantity_updated', ?, ?, ?, ?)`,
+      [orderId, JSON.stringify(oldValue), JSON.stringify(newValue), employee_id, employee_name]
+    );
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_name, target_id, target_name, details)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        "ORDER",
+        "ORDER_ITEM_QUANTITY_UPDATED",
+        employee_name || "Employee",
+        String(orderId),
+        `Order #${orderId}: ${item.item_name}`,
+        JSON.stringify({ ...oldValue, new_quantity: quantity, order_cancelled: orderWillBeEmpty }),
+      ]
+    );
+
+    await run("COMMIT");
+  } catch (error) {
+    await run("ROLLBACK");
+    throw error;
+  }
+
+  const updatedOrder = await fetchOrderWithPayments(orderId);
+  const broadcast = getBroadcast();
+  if (broadcast && updatedOrder) {
+    broadcast({ type: "ORDER_STATUS_UPDATE", payload: updatedOrder });
+  }
+  return updatedOrder;
 };
 
 /* getPaymentMethods returns the list of accepted payment methods. */
@@ -747,6 +892,7 @@ module.exports = {
   splitPayment,
   editOrderVAT,
   addOrderItem,
+  updateOrderItemQuantity,
   getOrderPayments,
   archivePaidOrders,
   getArchivedOrders,

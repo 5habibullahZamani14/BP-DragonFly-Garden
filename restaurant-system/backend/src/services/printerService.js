@@ -11,6 +11,8 @@ const { withCircuitBreaker } = require("./circuitBreaker");
 const { submitWindowsPrintJob } = require("./windowsPrintJob");
 const { normalizeReceiptCopyCounts } = require("./receiptCopies");
 const { RECEIPT_LAYOUT, RESTAURANT_FACEBOOK_URL } = require("./receiptLayout");
+const { toCents, calculateBillFromCents } = require("../utils/billingMath");
+const { formatCustomTicket, validateCustomTicket } = require("./customTicket");
 
 const DEFAULT_PRINTER_COLUMNS = RECEIPT_LAYOUT.columns;
 const formatFinalReceiptHeader = () => [
@@ -162,6 +164,8 @@ const stripGdiTags = (ticket, width = DEFAULT_PRINTER_COLUMNS) => {
           cleanLine = cleanLine.substring(4).replace(/^\s+/, "");
         } else if (cleanLine.startsWith("[BOLD]")) {
           cleanLine = cleanLine.substring(6).replace(/^\s+/, "");
+        } else if (cleanLine.startsWith("[ITALIC]")) {
+          cleanLine = cleanLine.substring(8).replace(/^\s+/, "");
         } else if (cleanLine.startsWith("[CENTER]")) {
           alignment = "center";
           cleanLine = cleanLine.substring(8).replace(/^\s+/, "");
@@ -207,6 +211,9 @@ const stripGdiTags = (ticket, width = DEFAULT_PRINTER_COLUMNS) => {
 const submitPrintJob = async (ticket, printerName, filename, options = {}) => {
   if (!printerName || !String(printerName).trim()) {
     throw new Error("No printer is selected. Choose the active printer in Manager Settings.");
+  }
+  if (process.platform !== "win32" && options.images?.length) {
+    throw new Error("Custom ticket images are supported only by the Windows receipt printer renderer.");
   }
   const selectedPrinterName = String(printerName).trim();
   let result;
@@ -294,7 +301,8 @@ const executeTicketPrint = async (
   filenamePrefix,
   printerName,
   metadata = {},
-  preserveTicketText = false
+  preserveTicketText = false,
+  images = []
 ) => {
   const filename = `${filenamePrefix}_${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
   const finalTicket = preserveTicketText || process.platform === "win32" ? ticket : stripGdiTags(ticket);
@@ -304,7 +312,8 @@ const executeTicketPrint = async (
   try {
     result = await submitPrintJob(finalTicket, printerName, filename, {
       interpretAlignmentTags: !preserveTicketText,
-      columns: DEFAULT_PRINTER_COLUMNS
+      columns: DEFAULT_PRINTER_COLUMNS,
+      images,
     });
   } catch (error) {
     const submissionError = error instanceof Error ? error : new Error(String(error));
@@ -373,7 +382,62 @@ const parseItemOptions = (item) => {
   return options;
 };
 
-const formatDailySalesReport = (todayOrders, now = new Date(), reportDate = null) => {
+const buildGroupedSales = (todayOrders) => {
+  const groups = new Map();
+  for (const order of todayOrders) {
+    for (const payment of order.payments || []) {
+      const amountCents = toCents(payment.amount_paid);
+      if (!Number.isSafeInteger(amountCents) || amountCents < 0) {
+        throw new Error(`Invalid payment amount in daily sales report for order #${order.id}.`);
+      }
+      if (amountCents === 0) continue;
+
+      const rawMethodId = Number(payment.payment_method_id);
+      const paymentMethodId = Number.isSafeInteger(rawMethodId) && rawMethodId > 0 ? rawMethodId : null;
+      const paymentMethod = typeof payment.payment_method === "string" && payment.payment_method.trim()
+        ? payment.payment_method.trim()
+        : paymentMethodId === null
+          ? "Payment method unavailable"
+          : `Payment method #${paymentMethodId}`;
+      const groupKey = paymentMethodId === null
+        ? `name:${paymentMethod.toLowerCase()}`
+        : `id:${paymentMethodId}`;
+      let group = groups.get(groupKey);
+      if (!group) {
+        group = { paymentMethodId, paymentMethod, orders: new Map(), totalCents: 0 };
+        groups.set(groupKey, group);
+      }
+
+      const orderTotalCents = group.orders.get(order.id) || 0;
+      group.orders.set(order.id, orderTotalCents + amountCents);
+      group.totalCents += amountCents;
+    }
+  }
+
+  return [...groups.values()].sort((first, second) => {
+    const firstId = first.paymentMethodId ?? Number.MAX_SAFE_INTEGER;
+    const secondId = second.paymentMethodId ?? Number.MAX_SAFE_INTEGER;
+    return firstId - secondId || first.paymentMethod.localeCompare(second.paymentMethod);
+  });
+};
+
+const getGroupedSalesSummary = (todayOrders) => {
+  const groups = buildGroupedSales(todayOrders);
+  const orderIds = new Set();
+  let totalCents = 0;
+  for (const group of groups) {
+    totalCents += group.totalCents;
+    for (const orderId of group.orders.keys()) orderIds.add(orderId);
+  }
+  return { orderCount: orderIds.size, totalSales: totalCents / 100 };
+};
+
+const formatDailySalesReport = (
+  todayOrders,
+  now = new Date(),
+  reportDate = null,
+  { groupByPaymentMethod = false } = {},
+) => {
   const timestamp = formatDateTime(now);
   const reportDateObj = reportDate instanceof Date ? reportDate : now;
   const todayDateStr = reportDateObj.toLocaleDateString('en-GB');
@@ -385,22 +449,42 @@ const formatDailySalesReport = (todayOrders, now = new Date(), reportDate = null
   ticket += `PRINTED: ${timestamp}\n`;
   ticket += "[THIN_RULE]\n";
 
-  let totalSales = 0;
-  if (todayOrders.length === 0) {
-    ticket += "No orders were recorded today.\n";
+  if (groupByPaymentMethod) {
+    const groups = buildGroupedSales(todayOrders);
+    const summary = getGroupedSalesSummary(todayOrders);
+    if (groups.length === 0) {
+      ticket += "No paid sales were recorded today.\n";
+    }
+    for (const group of groups) {
+      ticket += `[BOLD]${group.paymentMethod.toUpperCase()}\n`;
+      for (const [orderId, amountCents] of group.orders) {
+        const order = todayOrders.find((candidate) => candidate.id === orderId);
+        const orderNum = order?.daily_ticket_number || order?.id || orderId;
+        ticket += `[ROW]ORDER #${orderNum}\tRM ${(amountCents / 100).toFixed(2)}\n`;
+      }
+      ticket += `[ROW]GROUP TOTAL\tRM ${(group.totalCents / 100).toFixed(2)}\n`;
+      ticket += "[THIN_RULE]\n";
+    }
+    ticket += `ORDERS RECORDED: ${summary.orderCount}\n`;
+    ticket += "[THICK_RULE]\n";
+    ticket += `[TOTAL][ROW]TOTAL SALES\tRM ${summary.totalSales.toFixed(2)}\n`;
+  } else {
+    let totalSales = 0;
+    if (todayOrders.length === 0) {
+      ticket += "No orders were recorded today.\n";
+    }
+    todayOrders.forEach((order) => {
+      const orderNum = order.daily_ticket_number || order.id;
+      const price = Number(order.total_price || 0);
+      totalSales += price;
+      ticket += `[ROW]ORDER #${orderNum}\tRM ${price.toFixed(2)}\n`;
+    });
+
+    ticket += "[THIN_RULE]\n";
+    ticket += `ORDERS RECORDED: ${todayOrders.length}\n`;
+    ticket += "[THICK_RULE]\n";
+    ticket += `[TOTAL][ROW]TOTAL SALES\tRM ${totalSales.toFixed(2)}\n`;
   }
-  todayOrders.forEach((order, index) => {
-    const orderNum = order.daily_ticket_number || order.id;
-    const price = Number(order.total_price || 0);
-    totalSales += price;
-
-    ticket += `[ROW]ORDER #${orderNum}\tRM ${price.toFixed(2)}\n`;
-  });
-
-  ticket += "[THIN_RULE]\n";
-  ticket += `ORDERS RECORDED: ${todayOrders.length}\n`;
-  ticket += "[THICK_RULE]\n";
-  ticket += `[TOTAL][ROW]TOTAL SALES\tRM ${totalSales.toFixed(2)}\n`;
   ticket += "[THICK_RULE]\n";
   return compactTicket(ticket);
 };
@@ -535,29 +619,22 @@ const printerService = {
     ticket += "[THIN_RULE]\n";
     ticket += `ITEMS: ${totalQty}\n`;
 
-    const subtotal = Number(order.total_price || 0);
-    const serviceChargeRate = order.service_charge_rate || 0;
-    const vatRate = order.vat_rate || 0;
-    const serviceCharge = subtotal * serviceChargeRate;
-    const sst = (subtotal + serviceCharge) * vatRate;
-    const rawTotal = subtotal + sst + serviceCharge;
-    const subtotalCents = Math.round(subtotal * 100);
-    const serviceChargeCents = Math.round(serviceCharge * 100);
-    const rawTotalCents = Math.round(rawTotal * 100);
-    const sstCents = rawTotalCents - subtotalCents - serviceChargeCents;
-    const roundedTotalCents = Math.round(rawTotalCents / 5) * 5;
-    const roundingCents = roundedTotalCents - rawTotalCents;
+    const bill = calculateBillFromCents(
+      toCents(order.total_price || 0),
+      order.service_charge_rate,
+      order.vat_rate,
+    );
 
-    ticket += `[ROW]SUBTOTAL\tRM ${(subtotalCents / 100).toFixed(2)}\n`;
-    if (serviceChargeRate > 0) {
-      ticket += `[ROW]SERVICE CHARGE\tRM ${(serviceChargeCents / 100).toFixed(2)}\n`;
+    ticket += `[ROW]SUBTOTAL\tRM ${(bill.subtotalCents / 100).toFixed(2)}\n`;
+    if (Number(order.service_charge_rate) > 0) {
+      ticket += `[ROW]SERVICE CHARGE\tRM ${(bill.serviceChargeCents / 100).toFixed(2)}\n`;
     }
-    if (vatRate > 0) {
-      ticket += `[ROW]SST\tRM ${(sstCents / 100).toFixed(2)}\n`;
+    if (Number(order.vat_rate) > 0) {
+      ticket += `[ROW]SST\tRM ${(bill.vatCents / 100).toFixed(2)}\n`;
     }
-    ticket += `[ROW]ROUNDING\tRM ${(roundingCents / 100).toFixed(2)}\n`;
+    ticket += `[ROW]ROUNDING\tRM ${(bill.roundingCents / 100).toFixed(2)}\n`;
     ticket += "[THICK_RULE]\n";
-    ticket += `[TOTAL][ROW]TOTAL DUE\tRM ${(roundedTotalCents / 100).toFixed(2)}\n`;
+    ticket += `[TOTAL][ROW]TOTAL DUE\tRM ${(bill.totalCents / 100).toFixed(2)}\n`;
     ticket += "[THICK_RULE]\n";
     ticket += "[CENTER]THANK YOU FOR DINING WITH US\n";
     ticket += "[CENTER]We hope to see you again!\n";
@@ -592,18 +669,18 @@ const printerService = {
     });
   },
 
-  printDailySalesReport: async (todayOrders, reportDate = null) => {
+  printDailySalesReport: async (todayOrders, reportDate = null, options = {}) => {
     const printerName = await getSelectedPrinter();
     if (!printerName) throw new Error("No printer is selected. Choose the active printer in Manager Settings.");
-    const ticket = formatDailySalesReport(todayOrders, new Date(), reportDate);
+    const ticket = formatDailySalesReport(todayOrders, new Date(), reportDate, options);
 
     return await executePrintWithPrinter(ticket, `daily_sales_report`, printerName, {
       jobType: "daily_sales_report"
     });
   },
 
-  printSampleTicket: async (type) => {
-    const ticket = formatSampleTicket(type);
+  printSampleTicket: async (type, options = {}) => {
+    const ticket = formatSampleTicket(type, options);
     const printerName = await getSelectedPrinter();
     if (!printerName) throw new Error("No printer is selected. Choose the active printer in Manager Settings.");
     return executePrintWithPrinter(ticket, "sample_ticket", printerName, {
@@ -615,7 +692,7 @@ const printerService = {
     if (!printerName || !String(printerName).trim()) {
       throw new Error("Choose an installed printer queue before testing it.");
     }
-    const ticket = await new Promise((resolve, reject) => {
+    const savedTicket = await new Promise((resolve, reject) => {
       db.get("SELECT value FROM restaurant_settings WHERE key = 'printer_preferences'", (error, row) => {
         if (error) {
           reject(error);
@@ -630,16 +707,20 @@ const printerService = {
         }
       });
     });
-    if (!ticket.trim()) {
+    if (!savedTicket.trim()) {
       throw new Error("The saved test ticket is empty. Edit and save the preview before printing.");
     }
-    return executeTicketPrint(ticket, "printer_test", printerName, {
+    const customTicket = await formatCustomTicket(savedTicket);
+    if (customTicket.images.length && process.platform !== "win32") {
+      throw new Error("Custom ticket images are supported only by the Windows receipt printer renderer.");
+    }
+    return executeTicketPrint(customTicket.ticket, "printer_test", printerName, {
       jobType: "test"
-    }, true);
+    }, !customTicket.hasMarkdown, customTicket.images);
   }
 };
 
-const formatSampleTicket = (type) => {
+const formatSampleTicket = (type, options = {}) => {
   switch (type) {
     case "order_customer":
       return printerService.formatChecklistTicket(SAMPLE_ORDER, SAMPLE_ORDER_ITEMS, false, "CUSTOMER COPY");
@@ -653,10 +734,25 @@ const formatSampleTicket = (type) => {
       return printerService.formatFinalReceipt(SAMPLE_ORDER, "Sample Cashier");
     case "daily_sales_report":
       return formatDailySalesReport([
-        { daily_ticket_number: 40, total_price: 23.5 },
-        { daily_ticket_number: 41, total_price: 18 },
-        { daily_ticket_number: 42, total_price: 29.5 }
-      ]);
+        {
+          id: 40,
+          daily_ticket_number: 40,
+          total_price: 23.5,
+          payments: [{ payment_method_id: 1, payment_method: "Cash", amount_paid: 23.5 }],
+        },
+        {
+          id: 41,
+          daily_ticket_number: 41,
+          total_price: 18,
+          payments: [{ payment_method_id: 2, payment_method: "E-Wallet", amount_paid: 18 }],
+        },
+        {
+          id: 42,
+          daily_ticket_number: 42,
+          total_price: 29.5,
+          payments: [{ payment_method_id: 3, payment_method: "Visa Card", amount_paid: 29.5 }],
+        }
+      ], new Date(), null, options);
     default: {
       const error = new Error("Unsupported sample ticket type.");
       error.code = "INVALID_SAMPLE_TICKET_TYPE";
@@ -665,4 +761,12 @@ const formatSampleTicket = (type) => {
   }
 };
 
-module.exports = { ...printerService, formatSampleTicket, getReceiptCopyCounts };
+module.exports = {
+  ...printerService,
+  formatSampleTicket,
+  formatCustomTicket,
+  validateCustomTicket,
+  getReceiptCopyCounts,
+  getGroupedSalesSummary,
+  formatDailySalesReport,
+};
