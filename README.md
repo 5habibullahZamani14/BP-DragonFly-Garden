@@ -118,7 +118,7 @@ Security-sensitive variables (required)
 
 - `JWT_SECRET`: a long random secret used to sign manager JWTs and reset tokens. The backend
   will refuse to start if this is not set. Generate one with e.g. `openssl rand -hex 32`.
-- `RESET_BASE_URL` (optional): URL prefix used in password-reset emails (e.g. `https://admin.example.com`).
+- `RESET_BASE_URL` (optional): fallback absolute app URL used only when a password-reset request has no browser `Origin` header. Normal browser requests use the address the manager opened the app from, so a changing LAN IP does not need to be configured here.
 
 Notes:
 - Manager passwords are stored hashed with `bcrypt`. On first login, any legacy plaintext

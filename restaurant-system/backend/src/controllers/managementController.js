@@ -16,9 +16,9 @@
  *   - The Resend email client is lazy-initialised (getResend) so a missing
  *     API key does not crash the server — the email feature simply becomes
  *     unavailable and returns a 503 with a clear message.
- *   - The sendResetEmail function always returns a success response regardless
- *     of whether the submitted email matches the registered one. This prevents
- *     email enumeration attacks.
+ *   - The sendResetEmail function returns a generic success response for
+ *     unregistered addresses to prevent email enumeration, while exposing
+ *     configuration or provider failures for a matching address.
  *   - The createLog helper is exported so controllers outside this file
  *     (e.g. tableController) can log to grand_archive_logs using the same
  *     interface without duplicating the INSERT statement.
@@ -1318,9 +1318,9 @@ const updateManagerProfile = async (req, res, next) => {
 // ── Password reset email ──────────────────────────────────────────────────────
 
 /*
- * sendResetEmail sends the manager's credentials to their registered email.
- * It always returns a success-style message regardless of whether the address
- * matches, to prevent an attacker from discovering which email is registered.
+ * sendResetEmail sends a short-lived password-reset link to the registered email.
+ * Unregistered addresses receive the same generic success message as a request
+ * accepted by the provider, preventing email enumeration.
  */
 const sendResetEmail = async (req, res, next) => {
   try {
@@ -1338,28 +1338,60 @@ const sendResetEmail = async (req, res, next) => {
     }
 
     const from = process.env.EMAIL_FROM || "onboarding@resend.dev";
+    // The browser origin follows the address the manager used to open the app,
+    // including LAN IP changes. RESET_BASE_URL is only a fallback for clients
+    // that do not send an Origin header.
+    const resetBaseUrl = req.get("origin") || process.env.RESET_BASE_URL;
+    if (!resetBaseUrl) {
+      return res.status(503).json({ success: false, message: "Could not determine the app address for the reset link. Open the app and try again." });
+    }
     // Issue a short-lived reset token instead of emailing the password directly.
     if (!process.env.JWT_SECRET) {
       console.error("JWT_SECRET not configured. Cannot issue reset token.");
       return res.status(500).json({ success: false, message: "Server misconfiguration: missing JWT secret" });
     }
     const resetToken = jwt.sign({ id: profile.id, action: 'reset_manager_password' }, process.env.JWT_SECRET, { expiresIn: '1h' });
-    const resetUrl = `${process.env.RESET_BASE_URL || ''}/manager-reset?token=${resetToken}`;
-    await resend.emails.send({
-      from: `BP DragonFly Garden <${from}>`,
-      to: profile.email,
-      subject: "Reset your Manager password — BP DragonFly Garden",
-      html: `
-        <div style="font-family: Georgia, serif; max-width: 480px; margin: 0 auto; padding: 32px; background: #fdf8f0; border-radius: 16px;">
-          <h1 style="font-size: 22px; color: #2d4a22; margin-bottom: 8px;">BP DragonFly Garden 🌿</h1>
-          <p style="color: #555; margin-bottom: 24px;">You requested a password reset for the manager dashboard. Click the link below to set a new password. This link expires in 60 minutes.</p>
-          <div style="background: #fff; border-radius: 12px; padding: 20px; border: 1px solid #e5ddd0;">
-            <p style="margin: 0 0 8px;"><a href="${resetUrl}" style="color:#2d4a22;">Reset Manager Password</a></p>
+    let resetUrl;
+    try {
+      const baseUrl = new URL(resetBaseUrl);
+      if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
+        throw new Error("RESET_BASE_URL must use HTTP or HTTPS.");
+      }
+      resetUrl = new URL("/manager-reset", baseUrl);
+      resetUrl.searchParams.set("token", resetToken);
+    } catch (error) {
+      console.error("Invalid RESET_BASE_URL configuration:", error.message);
+      return res.status(500).json({ success: false, message: "Password reset email URL is misconfigured. Check RESET_BASE_URL in the backend .env file." });
+    }
+    let sendResult;
+    try {
+      sendResult = await resend.emails.send({
+        from: `BP DragonFly Garden <${from}>`,
+        to: profile.email,
+        subject: "Reset your Manager password — BP DragonFly Garden",
+        html: `
+          <div style="font-family: Georgia, serif; max-width: 480px; margin: 0 auto; padding: 32px; background: #fdf8f0; border-radius: 16px;">
+            <h1 style="font-size: 22px; color: #2d4a22; margin-bottom: 8px;">BP DragonFly Garden 🌿</h1>
+            <p style="color: #555; margin-bottom: 24px;">You requested a password reset for the manager dashboard. Click the link below to set a new password. This link expires in 60 minutes.</p>
+            <div style="background: #fff; border-radius: 12px; padding: 20px; border: 1px solid #e5ddd0;">
+              <p style="margin: 0 0 8px;"><a href="${resetUrl.toString()}" style="color:#2d4a22;">Reset Manager Password</a></p>
+            </div>
+            <p style="margin-top: 24px; font-size: 13px; color: #999;">If you did not request this, please ignore this email.</p>
           </div>
-          <p style="margin-top: 24px; font-size: 13px; color: #999;">If you did not request this, please ignore this email.</p>
-        </div>
-      `
-    });
+        `,
+      });
+    } catch (error) {
+      console.error("Resend failed to accept manager password reset email:", error.message || "Unknown provider error");
+      return res.status(502).json({ success: false, message: "The email service could not send the reset message. Please try again later." });
+    }
+    if (!sendResult || sendResult.error) {
+      console.error("Resend rejected manager password reset email:", sendResult && sendResult.error && sendResult.error.message || "Unknown provider error");
+      return res.status(502).json({ success: false, message: "The email service could not send the reset message. Please try again later." });
+    }
+    if (!sendResult.data || !sendResult.data.id) {
+      console.error("Resend returned no email ID for manager password reset.");
+      return res.status(502).json({ success: false, message: "The email service could not confirm the reset message. Please try again later." });
+    }
 
     await createLog("SYSTEM", "PASSWORD_RESET_EMAIL_SENT", "system", "System", "manager", profile.name, { email: profile.email });
     res.json({ success: true, message: "If that email is registered, a reset message has been sent." });

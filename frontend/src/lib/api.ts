@@ -1217,13 +1217,22 @@ export const updateManagerProfile = async (data: {
   });
 
 export const sendPasswordResetEmail = async (email: string): Promise<{ success: boolean; message: string }> => {
-  const res = await fetch(`${API_BASE}/management/send-reset-email`, {
+  return safeFetch("/management/send-reset-email", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email }),
   });
-  return res.json();
 };
+
+export const resetManagerPassword = async (
+  token: string,
+  newPassword: string,
+): Promise<{ success: boolean; message: string }> =>
+  safeFetch<{ success: boolean; message: string }>("/management/manager-profile/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, newPassword }),
+  });
 
 
 // ── Database Backups ──────────────────────────────────────────────────────────

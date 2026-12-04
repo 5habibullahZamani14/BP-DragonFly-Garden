@@ -9,9 +9,8 @@
  *
  *   1. Secure Authentication: I implemented a two-step login process.
  *      Successful logins are stored in localStorage with a 7-day expiry
- *      (matching the shared staff session model). I also built a password
- *      recovery flow that uses the backend email service (Resend) to
- *      send credentials to the manager's registered email.
+ *      (matching the shared staff session model). Password recovery uses the
+ *      backend email service (Resend) to send a short-lived reset link.
  *
  *   2. Tabbed Navigation: To keep the interface clean, I used a tabbed
  *      system. The "Overview" acts as a portal with large cards, while
@@ -459,8 +458,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
       setForgotMsg(result.success
         ? "✅ " + result.message
         : "⚠️ " + result.message);
-    } catch {
-      setForgotMsg("⚠️ " + t("manager.emailFailed"));
+    } catch (error) {
+      setForgotMsg("⚠️ " + (error instanceof Error ? error.message : t("manager.emailFailed")));
     } finally {
       setForgotSending(false);
     }

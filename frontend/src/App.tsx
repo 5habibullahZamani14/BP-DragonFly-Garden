@@ -24,9 +24,8 @@
  *   BrowserRouter        — React Router's history API wrapper. All <Route>
  *                          definitions live inside this.
  *
- * The application has only two routes: "/" which renders the Index page
- * (which internally decides which view to show based on the QR code), and
- * "*" which renders the 404 page for any unknown URL.
+ * The application routes "/" to the main Index page, "/manager-reset" to the
+ * password recovery form, and unknown paths to the 404 page.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -36,6 +35,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AccessibilityProvider } from "@/lib/useAccessibility";
 import Index from "./pages/Index.tsx";
+import ManagerPasswordReset from "./pages/ManagerPasswordReset.tsx";
 import NotFound from "./pages/NotFound.tsx";
 
 const queryClient = new QueryClient();
@@ -49,6 +49,7 @@ const App = () => (
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<Index />} />
+            <Route path="/manager-reset" element={<ManagerPasswordReset />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Routes>

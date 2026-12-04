@@ -2,9 +2,8 @@
  * NotFound.tsx — 404 fallback page.
  *
  * This page renders whenever React Router's <Routes> receives a URL that does
- * not match any defined route. In normal usage this should never appear because
- * the application is a single-page app with only one meaningful URL ("/").
- * It exists as a safety net for direct URL manipulation or misconfigured links.
+ * not match any defined route. It exists as a safety net for direct URL
+ * manipulation or misconfigured links.
  *
  * The useEffect logs the attempted path to the browser console so it is easy
  * to diagnose broken links during development without leaving noisy log calls
