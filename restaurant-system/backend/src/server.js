@@ -9,6 +9,8 @@
  */
 
 const path = require("path");
+const { spawn } = require("child_process");
+const { randomUUID } = require("node:crypto");
 require("dotenv").config({ path: path.resolve(__dirname, "..", ".env") });
 require("dotenv").config({ path: path.resolve(__dirname, "..", ".env.local"), override: true });
 const { validateJwtSecret } = require("./utils/jwtSecret");
@@ -307,6 +309,8 @@ app.use(compression({
   filter: (req, res) => req.originalUrl.startsWith("/assets/") && compression.filter(req, res),
 }));
 
+app.put("/management/printers/settings", express.json({ limit: "128kb" }));
+
 /* Parse incoming JSON request bodies, capped at 100 KB to prevent abuse. */
 app.use(express.json({ limit: "100kb" }));
 app.use((req, res, next) => {
@@ -588,7 +592,79 @@ const gracefulShutdown = (signal) => {
   return shutdownPromise;
 };
 
-managementRoutes.setupShutdownHandler(() => gracefulShutdown("MANAGER_REQUEST"));
+managementRoutes.setupShutdownHandler((reason = "MANAGER_REQUEST") => gracefulShutdown(reason));
+
+const scheduleRestartCoordinator = () => new Promise((resolve, reject) => {
+  if (process.platform !== "win32") {
+    reject(new Error("The in-app restart is available only when DragonFly Garden is running on Windows."));
+    return;
+  }
+
+  const repositoryRoot = path.resolve(__dirname, "../../../");
+  const restartScript = path.join(
+    repositoryRoot,
+    "Start the app in deployment form",
+    "Restart-DragonFlyGarden.ps1",
+  );
+  if (!fs.existsSync(restartScript)) {
+    reject(new Error("The DragonFly Garden restart launcher could not be found."));
+    return;
+  }
+  const scheduleScript = path.join(
+    repositoryRoot,
+    "Start the app in deployment form",
+    "Schedule-DragonFlyGardenRestart.ps1",
+  );
+  if (!fs.existsSync(scheduleScript)) {
+    reject(new Error("The DragonFly Garden restart scheduler could not be found."));
+    return;
+  }
+
+  const powershellPath = path.join(
+    process.env.SystemRoot || "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  let stderr = "";
+  const child = spawn(
+    powershellPath,
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-WindowStyle",
+      "Hidden",
+      "-File",
+      scheduleScript,
+      "-TaskName",
+      `DragonFlyGardenRestart-${randomUUID()}`,
+      "-RestartScriptPath",
+      restartScript,
+    ],
+    {
+      cwd: repositoryRoot,
+      stdio: ["ignore", "ignore", "pipe"],
+      windowsHide: true,
+    },
+  );
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.once("error", reject);
+  child.once("close", (code) => {
+    if (code === 0) {
+      resolve();
+      return;
+    }
+    reject(new Error(
+      `Could not schedule the DragonFly Garden restart (PowerShell exit ${code}). ${stderr.trim()}`.trim(),
+    ));
+  });
+});
+
+managementRoutes.setupRestartHandler(scheduleRestartCoordinator);
 
 // Register signal handlers for graceful shutdown
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));

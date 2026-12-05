@@ -71,6 +71,7 @@ import { HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
 import { PosOrderModal } from "./PosOrderModal";
 import { LargeOrderApprovalPanel } from "./LargeOrderApprovalPanel";
+import { MenuAvailabilityDialog } from "./MenuAvailabilityDialog";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -178,6 +179,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   const [posModalOpen, setPosModalOpen] = useState(false);
   const [posModalInitialType, setPosModalInitialType] = useState<"TAKEAWAY" | "PICKUP" | "DELIVERY" | "COUNTER">("TAKEAWAY");
   const [posModalParentOrder, setPosModalParentOrder] = useState<PaymentOrder | null>(null);
+  const [menuAvailabilityOpen, setMenuAvailabilityOpen] = useState(false);
   const [assistanceRequests, setAssistanceRequests] = useState<StaffAssistanceRequest[]>([]);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState("");
@@ -964,8 +966,23 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
             <Button onClick={() => { setPosModalInitialType("DELIVERY"); setPosModalOpen(true); }} variant="ghost" className="rounded-full text-blue-600 hover:bg-white hover:shadow-sm px-6 font-semibold bg-white/40">
               + {t("payment.delivery")}
             </Button>
+            <Button
+              onClick={() => setMenuAvailabilityOpen(true)}
+              variant="outline"
+              className="rounded-full border-emerald-200 bg-white/80 font-semibold text-emerald-800 shadow-sm hover:bg-emerald-50"
+            >
+              <EyeOff className="mr-2 h-4 w-4" />
+              {t("payment.menuAvailability")}
+            </Button>
           </div>
         </div>
+
+        <MenuAvailabilityDialog
+          qrCode={qrCode}
+          open={menuAvailabilityOpen}
+          onOpenChange={setMenuAvailabilityOpen}
+          notify={notify}
+        />
 
         <LargeOrderApprovalPanel qrCode={qrCode} notify={notify} />
 

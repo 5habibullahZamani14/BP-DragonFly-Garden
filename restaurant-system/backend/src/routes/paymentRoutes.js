@@ -13,6 +13,7 @@
  */
 
 const express = require("express");
+const menuController = require("../controllers/menuController");
 const {
   getPaymentMethods,
   getUnpaidOrders,
@@ -28,6 +29,7 @@ const {
 } = require("../controllers/paymentController");
 const {
   asyncHandler,
+  createHttpError,
   validatePaymentCreation,
   validateSplitPayment,
   validateVATEdit,
@@ -62,6 +64,30 @@ const paymentRoutes = (broadcast) => {
    * The payment counter uses this to review completed transactions.
    */
   router.get("/paid", requirePaymentToken, asyncHandler(getPaidOrders));
+
+  /*
+   * PATCH /payments/menu-items/:id/availability
+   * Payment-counter staff may change only the manual customer-facing availability flag.
+   */
+  router.patch("/menu-items/:id/availability", requirePaymentToken, asyncHandler(async (req, res) => {
+    const body = req.body;
+    if (
+      !body ||
+      typeof body !== "object" ||
+      Array.isArray(body) ||
+      Object.keys(body).length !== 1 ||
+      typeof body.is_available !== "boolean"
+    ) {
+      throw createHttpError(400, "Provide only an is_available boolean.");
+    }
+
+    const result = await menuController.setMenuItemAvailability(
+      req.params.id,
+      body.is_available,
+    );
+    broadcast({ type: "MENU_UPDATE", payload: { reason: "menu_availability", ...result } });
+    res.json({ success: true, ...result });
+  }));
 
   /*
    * POST /payments/:orderId/payments

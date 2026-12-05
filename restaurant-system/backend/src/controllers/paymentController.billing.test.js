@@ -43,7 +43,14 @@ const createSchema = () => new Promise((resolve, reject) => {
     );
     CREATE TABLE order_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, menu_item_id INTEGER,
-      quantity INTEGER, price_at_order_time REAL, notes TEXT, options_json TEXT
+      quantity INTEGER, price_at_order_time REAL, notes TEXT, options_json TEXT,
+      inventory_deduction_json TEXT
+    );
+    CREATE TABLE inventory_items (
+      id INTEGER PRIMARY KEY, name TEXT, current_stock REAL
+    );
+    CREATE TABLE menu_item_ingredients (
+      menu_item_id INTEGER, inventory_item_id INTEGER, quantity_required REAL
     );
     CREATE TABLE payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, payment_method_id INTEGER,
@@ -54,7 +61,7 @@ const createSchema = () => new Promise((resolve, reject) => {
       new_value TEXT, employee_id TEXT, employee_name TEXT
     );
     CREATE TABLE grand_archive_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, action TEXT, actor_name TEXT,
+      id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, action TEXT, actor_id TEXT, actor_name TEXT,
       target_id TEXT, target_name TEXT, details TEXT
     );
     CREATE TABLE archived_orders (
@@ -71,6 +78,7 @@ const seedOrder = async ({
   serviceRate = 0,
   vatRate = 0,
   paid = 0,
+  includeInventorySnapshot = true,
 } = {}) => {
   const subtotal = items.reduce((sum, item) => sum + item.quantity * item.price, 0);
   const order = await run(
@@ -81,9 +89,23 @@ const seedOrder = async ({
   );
   for (const item of items) {
     await run(
-      `INSERT INTO order_items (order_id, menu_item_id, quantity, price_at_order_time, notes, options_json)
-       VALUES (?, ?, ?, ?, NULL, NULL)`,
-      [order.lastID, item.menuItemId, item.quantity, item.price],
+      `INSERT INTO order_items (
+        order_id, menu_item_id, quantity, price_at_order_time, notes, options_json,
+        inventory_deduction_json
+       ) VALUES (?, ?, ?, ?, NULL, NULL, ?)`,
+      [
+        order.lastID,
+        item.menuItemId,
+        item.quantity,
+        item.price,
+        includeInventorySnapshot
+          ? JSON.stringify([{
+            inventory_item_id: 1,
+            name: "Tomatoes",
+            amount_per_portion: item.menuItemId === 1 ? 0.25 : 0.5,
+          }])
+          : null,
+      ],
     );
   }
   if (paid > 0) {
@@ -101,6 +123,8 @@ test.before(async () => {
   await run(`INSERT INTO tables (id, table_number) VALUES (1, '1')`);
   await run(`INSERT INTO menu_items (id, name, description) VALUES (1, 'Dish A', ''), (2, 'Dish B', '')`);
   await run(`INSERT INTO payment_methods (id, name) VALUES (1, 'Cash')`);
+  await run("INSERT INTO inventory_items (id, name, current_stock) VALUES (1, 'Tomatoes', 20)");
+  await run("INSERT INTO menu_item_ingredients (menu_item_id, inventory_item_id, quantity_required) VALUES (1, 1, 0.25), (2, 1, 0.5)");
 });
 
 test.beforeEach(async () => {
@@ -111,6 +135,8 @@ test.beforeEach(async () => {
   await run("DELETE FROM order_items");
   await run("DELETE FROM orders");
   await run("DELETE FROM sqlite_sequence");
+  await run("DELETE FROM inventory_items");
+  await run("INSERT INTO inventory_items (id, name, current_stock) VALUES (1, 'Tomatoes', 20)");
   paymentController.setBroadcast(null);
 });
 
@@ -227,8 +253,8 @@ test("counter quantity changes recalculate totals and log the employee action", 
     ],
   });
   const [mainItem, secondItem] = await all("SELECT id FROM order_items ORDER BY id");
-  let broadcastEvent;
-  paymentController.setBroadcast((event) => { broadcastEvent = event; });
+  const broadcastEvents = [];
+  paymentController.setBroadcast((event) => { broadcastEvents.push(event); });
 
   const decremented = await paymentController.updateOrderItemQuantity(
     orderId,
@@ -238,7 +264,8 @@ test("counter quantity changes recalculate totals and log the employee action", 
   );
   assert.equal(decremented.total_price, 25);
   assert.equal(decremented.items.find((item) => item.id === mainItem.id).quantity, 2);
-  assert.equal(broadcastEvent.payload.id, orderId);
+  assert.equal(broadcastEvents.find((event) => event.type === "ORDER_STATUS_UPDATE").payload.id, orderId);
+  assert.equal(broadcastEvents.some((event) => event.type === "MENU_UPDATE"), true);
 
   const removed = await paymentController.updateOrderItemQuantity(
     orderId,
@@ -289,5 +316,112 @@ test("item adjustment refuses to reduce the bill below payments already taken", 
     ),
     (error) => error.statusCode === 409,
   );
+  assert.equal((await paymentController.fetchOrderWithPayments(orderId)).items[0].quantity, 2);
+});
+
+test("partial quantity cancellation returns only the cancelled portions' ingredients", async () => {
+  const orderId = await seedOrder({ items: [{ menuItemId: 1, quantity: 3, price: 10 }] });
+  const [item] = await all("SELECT id FROM order_items");
+  await run("UPDATE inventory_items SET current_stock = 19.25 WHERE id = 1");
+
+  await paymentController.updateOrderItemQuantity(
+    orderId,
+    item.id,
+    1,
+    { employee_id: "cashier-1", employee_name: "Cashier" },
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 19.75);
+  assert.equal(JSON.parse((await get("SELECT details FROM grand_archive_logs WHERE action = 'RESTOCK'")).details).Cancelled_Quantity, 2);
+
+  await paymentController.updateOrderItemQuantity(
+    orderId,
+    item.id,
+    0,
+    { employee_id: "cashier-1", employee_name: "Cashier" },
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 20);
+  await assert.rejects(
+    paymentController.updateOrderItemQuantity(
+      orderId,
+      item.id,
+      0,
+      { employee_id: "cashier-1", employee_name: "Cashier" },
+    ),
+    (error) => error.statusCode === 400,
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 20);
+});
+
+test("whole-order cancellation restores every line's ingredients and cannot be repeated", async () => {
+  const orderId = await seedOrder({
+    items: [
+      { menuItemId: 1, quantity: 2, price: 10 },
+      { menuItemId: 2, quantity: 1, price: 5 },
+    ],
+  });
+  await run("UPDATE inventory_items SET current_stock = 19 WHERE id = 1");
+
+  const result = await paymentController.cancelOrder(orderId, {
+    employee_id: "cashier-1",
+    employee_name: "Cashier",
+  });
+  assert.equal(result.inventoryRestored, true);
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 20);
+  assert.equal((await get("SELECT status FROM orders WHERE id = ?", [orderId])).status, "cancelled");
+  assert.equal((await get("SELECT COUNT(*) AS count FROM archived_orders WHERE original_order_id = ?", [orderId])).count, 1);
+  assert.equal((await get("SELECT COUNT(*) AS count FROM grand_archive_logs WHERE action = 'RESTOCK'")).count, 2);
+  await assert.rejects(
+    paymentController.cancelOrder(orderId, { employee_id: "cashier-1", employee_name: "Cashier" }),
+    (error) => error.statusCode === 400,
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 20);
+});
+
+test("legacy unsplit orders recover exact per-portion usage from deduction audit logs", async () => {
+  const orderId = await seedOrder({
+    items: [{ menuItemId: 1, quantity: 3, price: 10 }],
+    includeInventorySnapshot: false,
+  });
+  const [item] = await all("SELECT id FROM order_items");
+  await run("UPDATE inventory_items SET current_stock = 19.25 WHERE id = 1");
+  await run(
+    `INSERT INTO grand_archive_logs (category, action, target_id, target_name, details)
+     VALUES ('INVENTORY', 'DEDUCT', '1', 'Tomatoes', ?)`,
+    [JSON.stringify({
+      Deducted: 0.75,
+      Ingredient: "Tomatoes",
+      Recipe: "Dish A",
+      Order: `#${orderId}`,
+    })],
+  );
+
+  await paymentController.updateOrderItemQuantity(
+    orderId,
+    item.id,
+    1,
+    { employee_id: "cashier-1", employee_name: "Cashier" },
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 19.75);
+  const snapshot = await get("SELECT inventory_deduction_json FROM order_items WHERE id = ?", [item.id]);
+  assert.equal(JSON.parse(snapshot.inventory_deduction_json)[0].amount_per_portion, 0.25);
+});
+
+test("ambiguous legacy ingredient history blocks cancellation without changing stock or order", async () => {
+  const orderId = await seedOrder({
+    items: [{ menuItemId: 1, quantity: 2, price: 10 }],
+    includeInventorySnapshot: false,
+  });
+  const [item] = await all("SELECT id FROM order_items");
+
+  await assert.rejects(
+    paymentController.updateOrderItemQuantity(
+      orderId,
+      item.id,
+      1,
+      { employee_id: "cashier-1", employee_name: "Cashier" },
+    ),
+    (error) => error.statusCode === 409,
+  );
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, 20);
   assert.equal((await paymentController.fetchOrderWithPayments(orderId)).items[0].quantity, 2);
 });

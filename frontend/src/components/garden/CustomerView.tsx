@@ -922,23 +922,18 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
         return;
       }
 
-      try {
-        const order = await placeOrder(qrCode, body);
-        setOrders((current) => {
-          if (current.some((existing) => existing.id === order.id)) {
-            return current.map((existing) => existing.id === order.id ? order : existing);
-          }
-          return [order, ...current];
-        });
-        prevStageRef.current[order.id] = order.status;
-        setCart([]);
-        switchTab("orders");
-        setSubmitCooldown(true);
-        setTimeout(() => setSubmitCooldown(false), 3000);
-      } catch (error) {
-        if (getApiErrorCode(error) !== "INSUFFICIENT_RECIPE_STOCK") throw error;
-        await requestStaffApproval();
-      }
+      const order = await placeOrder(qrCode, body);
+      setOrders((current) => {
+        if (current.some((existing) => existing.id === order.id)) {
+          return current.map((existing) => existing.id === order.id ? order : existing);
+        }
+        return [order, ...current];
+      });
+      prevStageRef.current[order.id] = order.status;
+      setCart([]);
+      switchTab("orders");
+      setSubmitCooldown(true);
+      setTimeout(() => setSubmitCooldown(false), 3000);
     } catch (error) {
       const message = getApiErrorCode(error) === "ORDER_APPROVAL_ALREADY_PENDING"
         ? t("customer.orderAlreadyAwaitingApproval", "A request from this table is already awaiting staff review.")

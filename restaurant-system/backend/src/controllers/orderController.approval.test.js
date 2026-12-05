@@ -62,7 +62,7 @@ const createSchema = () => new Promise((resolve, reject) => {
     CREATE TABLE order_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, menu_item_id INTEGER,
       quantity INTEGER, price_at_order_time REAL, notes TEXT, options_json TEXT,
-      item_status TEXT DEFAULT 'queue'
+      item_status TEXT DEFAULT 'queue', inventory_deduction_json TEXT
     );
     CREATE TABLE order_approval_requests (
       id INTEGER PRIMARY KEY, table_id INTEGER, request_data TEXT, status TEXT,
@@ -105,7 +105,7 @@ test.after(async () => {
   await new Promise((resolve, reject) => memoryDb.close((error) => error ? reject(error) : resolve()));
 });
 
-test("short-stock exceptional orders require a typed override and record the staff decision", async () => {
+test("exceptional orders require size-based staff confirmation even when stock is short", async () => {
   const orderData = {
     table_id: 1,
     items: [{ menu_item_id: 1, quantity: 200, notes: null, options: [] }],
@@ -115,21 +115,13 @@ test("short-stock exceptional orders require a typed override and record the sta
   await assert.rejects(
     orderController.createOrder(orderData, {
       approvalRequestId: 1,
-      confirmationText: "APPROVE LARGE ORDER",
+      confirmationText: "",
       actor,
     }),
     (error) => {
       assert.equal(error.code, "ORDER_APPROVAL_CONFIRMATION_REQUIRED");
       assert.equal(error.statusCode, 409);
-      assert.equal(error.details.requiredConfirmation, "APPROVE ORDER WITH STOCK SHORTAGE");
-      assert.deepEqual(error.details.shortages, [{
-        inventoryItemId: 1,
-        name: "Tomatoes",
-        unit: "kg",
-        currentStock: 5,
-        requiredAmount: 200,
-        shortfall: 195,
-      }]);
+      assert.equal(error.details.requiredConfirmation, "APPROVE LARGE ORDER");
       return true;
     },
   );
@@ -139,12 +131,18 @@ test("short-stock exceptional orders require a typed override and record the sta
 
   const result = await orderController.createOrder(orderData, {
     approvalRequestId: 1,
-    confirmationText: "APPROVE ORDER WITH STOCK SHORTAGE",
+    confirmationText: "APPROVE LARGE ORDER",
     actor,
   });
 
   assert.equal(result.order.items[0].quantity, 200);
   assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, -195);
+  const deduction = await get("SELECT inventory_deduction_json FROM order_items WHERE order_id = ?", [result.order.id]);
+  assert.deepEqual(JSON.parse(deduction.inventory_deduction_json), [{
+    inventory_item_id: 1,
+    name: "Tomatoes",
+    amount_per_portion: 1,
+  }]);
   const request = await get("SELECT status, order_id, reviewed_by_id, reviewed_by_name FROM order_approval_requests WHERE id = 1");
   assert.equal(request.status, "approved");
   assert.equal(request.order_id, result.order.id);
@@ -153,5 +151,24 @@ test("short-stock exceptional orders require a typed override and record the sta
   const approvalLog = await get("SELECT actor_id, actor_name, details FROM grand_archive_logs WHERE action = 'LARGE_ORDER_APPROVED'");
   assert.equal(approvalLog.actor_id, actor.id);
   assert.equal(approvalLog.actor_name, actor.name);
-  assert.equal(JSON.parse(approvalLog.details).stock_override, true);
+  assert.equal(JSON.parse(approvalLog.details).approval_reason, "exceptional_order_size");
+});
+
+test("regular order succeeds with low ingredient stock but a manually sold-out item is rejected", async () => {
+  const result = await orderController.createOrder({
+    table_id: 1,
+    items: [{ menu_item_id: 1, quantity: 10, notes: null, options: [] }],
+  });
+  assert.equal(result.order.items[0].quantity, 10);
+  assert.equal((await get("SELECT current_stock FROM inventory_items WHERE id = 1")).current_stock, -5);
+
+  await run("UPDATE menu_items SET is_available = 0 WHERE id = 1");
+  await assert.rejects(
+    orderController.createOrder({
+      table_id: 1,
+      items: [{ menu_item_id: 1, quantity: 1, notes: null, options: [] }],
+    }),
+    (error) => error.statusCode === 409 && /currently unavailable/.test(error.message),
+  );
+  assert.equal((await get("SELECT COUNT(*) AS count FROM orders")).count, 1);
 });

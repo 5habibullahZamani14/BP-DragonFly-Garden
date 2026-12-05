@@ -155,6 +155,166 @@ const fetchOrderWithPayments = async (orderId) => {
   };
 };
 
+const resolveInventoryDeductionSnapshot = async (orderId, item) => {
+  const saved = await get(
+    "SELECT inventory_deduction_json FROM order_items WHERE id = ? AND order_id = ?",
+    [item.id, orderId],
+  );
+  if (saved && saved.inventory_deduction_json !== null) {
+    let snapshot;
+    try {
+      snapshot = JSON.parse(saved.inventory_deduction_json);
+    } catch {
+      throw createHttpError(409, `Inventory history for ${item.item_name} is invalid; stock was not changed.`);
+    }
+    if (!Array.isArray(snapshot) || snapshot.some((ingredient) =>
+      !Number.isInteger(ingredient.inventory_item_id)
+      || !Number.isFinite(ingredient.amount_per_portion)
+      || ingredient.amount_per_portion < 0
+    )) {
+      throw createHttpError(409, `Inventory history for ${item.item_name} is invalid; stock was not changed.`);
+    }
+    return snapshot;
+  }
+
+  const currentRecipe = await all(
+    "SELECT inventory_item_id FROM menu_item_ingredients WHERE menu_item_id = ?",
+    [item.menu_item_id],
+  );
+  const auditRows = await all(
+    `SELECT target_id, target_name, details
+     FROM grand_archive_logs
+     WHERE category = 'INVENTORY' AND action = 'DEDUCT' AND details LIKE ?`,
+    [`%"Order":"#${orderId}"%`],
+  );
+  const matchingDeductions = [];
+  for (const row of auditRows) {
+    let details;
+    try {
+      details = JSON.parse(row.details);
+    } catch {
+      continue;
+    }
+    if (details.Order !== `#${orderId}`) continue;
+    if (Number(details.Menu_Item_Id) === Number(item.menu_item_id)
+      || (!details.Menu_Item_Id && details.Recipe === item.item_name)) {
+      matchingDeductions.push({ ...row, details });
+    }
+  }
+
+  if (matchingDeductions.length === 0) {
+    if (currentRecipe.length === 0 && auditRows.length === 0) {
+      await run(
+        "UPDATE order_items SET inventory_deduction_json = '[]' WHERE id = ? AND order_id = ?",
+        [item.id, orderId],
+      );
+      return [];
+    }
+    throw createHttpError(409, `Cannot safely determine the original ingredient usage for ${item.item_name}; stock was not changed.`);
+  }
+
+  const adjustmentRows = await all(
+    `SELECT action, old_value, new_value
+     FROM payment_logs
+     WHERE order_id = ? AND action IN ('order_item_quantity_updated', 'items_split')`,
+    [orderId],
+  );
+  if (adjustmentRows.some((row) => row.action === "items_split")) {
+    throw createHttpError(409, `Cannot safely determine the original ingredient usage for ${item.item_name}; stock was not changed.`);
+  }
+  for (const row of adjustmentRows) {
+    if (row.action !== "order_item_quantity_updated") continue;
+    try {
+      const oldValue = JSON.parse(row.old_value);
+      if (Number(oldValue.menu_item_id) === Number(item.menu_item_id)) {
+        throw createHttpError(409, `Cannot safely determine the original ingredient usage for ${item.item_name}; stock was not changed.`);
+      }
+    } catch (error) {
+      if (error.statusCode) throw error;
+    }
+  }
+
+  const nameOnlyRows = matchingDeductions.filter(({ details }) => !details.Menu_Item_Id);
+  if (nameOnlyRows.length > 0) {
+    const sameNameMenuItems = await all("SELECT id FROM menu_items WHERE name = ?", [item.item_name]);
+    if (sameNameMenuItems.length > 1) {
+      throw createHttpError(409, `Cannot safely determine the original ingredient usage for ${item.item_name}; stock was not changed.`);
+    }
+  }
+
+  const matchingOrderItems = await all(
+    "SELECT quantity FROM order_items WHERE order_id = ? AND menu_item_id = ?",
+    [orderId, item.menu_item_id],
+  );
+  const originalQuantity = matchingOrderItems.reduce((sum, line) => sum + line.quantity, 0);
+  if (originalQuantity <= 0) {
+    throw createHttpError(409, `Cannot safely determine the original ingredient usage for ${item.item_name}; stock was not changed.`);
+  }
+
+  const totalsByIngredient = new Map();
+  for (const row of matchingDeductions) {
+    const inventoryItemId = Number(row.target_id);
+    const deducted = Number(row.details.Deducted);
+    if (!Number.isInteger(inventoryItemId) || !Number.isFinite(deducted) || deducted < 0) {
+      throw createHttpError(409, `Inventory history for ${item.item_name} is invalid; stock was not changed.`);
+    }
+    const current = totalsByIngredient.get(inventoryItemId) || {
+      inventory_item_id: inventoryItemId,
+      name: row.details.Ingredient || row.target_name,
+      total: 0,
+    };
+    current.total += deducted;
+    totalsByIngredient.set(inventoryItemId, current);
+  }
+  const snapshot = [...totalsByIngredient.values()].map((ingredient) => ({
+    inventory_item_id: ingredient.inventory_item_id,
+    name: ingredient.name,
+    amount_per_portion: ingredient.total / originalQuantity,
+  }));
+  await run(
+    "UPDATE order_items SET inventory_deduction_json = ? WHERE id = ? AND order_id = ?",
+    [JSON.stringify(snapshot), item.id, orderId],
+  );
+  return snapshot;
+};
+
+const restoreOrderItemInventory = async (orderId, item, quantity, employee) => {
+  const snapshot = await resolveInventoryDeductionSnapshot(orderId, item);
+  const restored = [];
+  for (const ingredient of snapshot) {
+    const amount = ingredient.amount_per_portion * quantity;
+    if (amount === 0) continue;
+    const update = await run(
+      "UPDATE inventory_items SET current_stock = COALESCE(current_stock, 0) + ? WHERE id = ?",
+      [amount, ingredient.inventory_item_id],
+    );
+    if (update.changes !== 1) {
+      throw createHttpError(409, `Ingredient ${ingredient.name || ingredient.inventory_item_id} no longer exists; cancellation was not completed.`);
+    }
+    const details = {
+      Restocked: amount,
+      Ingredient: ingredient.name,
+      Order: `#${orderId}`,
+      Order_Item_Id: item.id,
+      Cancelled_Quantity: quantity,
+    };
+    await run(
+      `INSERT INTO grand_archive_logs
+       (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('INVENTORY', 'RESTOCK', ?, ?, ?, ?, ?)`,
+      [
+        employee.employee_id || null,
+        employee.employee_name || "Payment Counter",
+        String(ingredient.inventory_item_id),
+        ingredient.name || `Inventory item #${ingredient.inventory_item_id}`,
+        JSON.stringify(details),
+      ],
+    );
+    restored.push(details);
+  }
+  return restored;
+};
+
 /* Broadcast helper: optional setter so routes can inject the server's broadcast fn */
 let broadcastFn = null;
 const setBroadcast = (fn) => { broadcastFn = fn; };
@@ -330,12 +490,27 @@ const splitPayment = async (orderId, paymentData) => {
       const item = order.items.find(i => i.id === parseInt(itemId, 10));
       if (!item) continue;
 
+      const inventorySnapshot = await get(
+        "SELECT inventory_deduction_json FROM order_items WHERE id = ? AND order_id = ?",
+        [item.id, orderId],
+      );
       await run(
         `
-          INSERT INTO order_items (order_id, menu_item_id, quantity, price_at_order_time, notes, options_json)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO order_items (
+            order_id, menu_item_id, quantity, price_at_order_time, notes, options_json,
+            inventory_deduction_json
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?)
         `,
-        [splitOrderId, item.menu_item_id, qtyToSplit, item.price_at_order_time, item.notes, item.options_json]
+        [
+          splitOrderId,
+          item.menu_item_id,
+          qtyToSplit,
+          item.price_at_order_time,
+          item.notes,
+          item.options_json,
+          inventorySnapshot?.inventory_deduction_json || null,
+        ]
       );
     }
 
@@ -429,6 +604,7 @@ const splitPayment = async (orderId, paymentData) => {
 
 const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee) => {
   const { employee_id, employee_name } = employee;
+  let restoredInventory = [];
   await run("BEGIN IMMEDIATE TRANSACTION");
 
   try {
@@ -461,6 +637,13 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
     if (totalPaidCents > nextBill.totalCents) {
       throw createHttpError(409, "This change would make the order total less than the amount already paid. Refund or reallocate the earlier payment first.");
     }
+
+    restoredInventory = await restoreOrderItemInventory(
+      orderId,
+      item,
+      item.quantity - quantity,
+      { employee_id, employee_name },
+    );
 
     if (quantity === 0) {
       await run(`DELETE FROM order_items WHERE id = ? AND order_id = ?`, [item.id, orderId]);
@@ -518,6 +701,7 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
       menu_item_id: item.menu_item_id,
       item_name: item.item_name,
       quantity: item.quantity,
+      inventory_restored: restoredInventory,
     };
     const newValue = {
       order_item_id: item.id,
@@ -525,6 +709,7 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
       item_name: item.item_name,
       quantity,
       order_cancelled: orderWillBeEmpty,
+      inventory_restored: restoredInventory,
     };
     await run(
       `INSERT INTO payment_logs (order_id, action, old_value, new_value, employee_id, employee_name)
@@ -554,8 +739,85 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
   const broadcast = getBroadcast();
   if (broadcast && updatedOrder) {
     broadcast({ type: "ORDER_STATUS_UPDATE", payload: updatedOrder });
+    if (restoredInventory.length > 0) {
+      broadcast({ type: "MENU_UPDATE", payload: { reason: "order_inventory_restored" } });
+    }
   }
   return updatedOrder;
+};
+
+const cancelOrder = async (orderId, employee = {}) => {
+  await run("BEGIN IMMEDIATE TRANSACTION");
+  let restoredInventory = [];
+
+  try {
+    const order = await fetchOrderWithPayments(orderId);
+    if (!order) {
+      throw createHttpError(404, "Order not found");
+    }
+    if (order.status === "cancelled" || order.payment_status !== "unpaid") {
+      throw createHttpError(400, "Only unpaid orders can be cancelled");
+    }
+
+    for (const item of order.items) {
+      restoredInventory = restoredInventory.concat(
+        await restoreOrderItemInventory(orderId, item, item.quantity, employee),
+      );
+    }
+
+    const cancelledOrder = {
+      ...order,
+      status: "cancelled",
+      payment_status: "cancelled",
+    };
+    await run(
+      `UPDATE orders
+       SET status = 'cancelled', payment_status = 'cancelled',
+           customer_archived_at = CURRENT_TIMESTAMP, kitchen_archived_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [orderId],
+    );
+    await run(
+      `INSERT INTO archived_orders
+       (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate,
+        payment_status, created_at, daily_ticket_number, order_data)
+       VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?)`,
+      [
+        orderId,
+        order.table_id,
+        order.total_price,
+        order.vat_rate,
+        order.service_charge_rate,
+        order.created_at,
+        order.daily_ticket_number,
+        JSON.stringify(cancelledOrder),
+      ],
+    );
+    await run(
+      `INSERT INTO grand_archive_logs
+       (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('STAFF', 'ORDER_CANCELLED', ?, ?, ?, ?, ?)`,
+      [
+        employee.employee_id || null,
+        employee.employee_name || "Payment Counter",
+        String(orderId),
+        `Order #${orderId}`,
+        JSON.stringify({
+          order_id: orderId,
+          previous_status: order.status,
+          payment_status: order.payment_status,
+          inventory_restored: restoredInventory,
+        }),
+      ],
+    );
+
+    await run("COMMIT");
+  } catch (error) {
+    await run("ROLLBACK");
+    throw error;
+  }
+
+  return { inventoryRestored: restoredInventory.length > 0 };
 };
 
 /* getPaymentMethods returns the list of accepted payment methods. */
@@ -682,20 +944,27 @@ const addOrderItem = async (req, res) => {
   await run("BEGIN TRANSACTION");
 
   try {
-    await run(
-      `
-        INSERT INTO order_items (order_id, menu_item_id, quantity, price_at_order_time, notes)
-        VALUES (?, ?, ?, ?, ?)
-      `,
-      [orderId, menu_item_id, quantity, basePrice, notes]
-    );
-
     const recipeIngredients = await all(
       `SELECT m.inventory_item_id, m.quantity_required, i.usage_conversion, i.name
        FROM menu_item_ingredients m
        JOIN inventory_items i ON m.inventory_item_id = i.id
        WHERE m.menu_item_id = ?`,
       [menu_item_id]
+    );
+    const inventoryDeduction = recipeIngredients.map((ingredient) => ({
+      inventory_item_id: ingredient.inventory_item_id,
+      name: ingredient.name,
+      amount_per_portion: ingredient.quantity_required / (ingredient.usage_conversion || 1.0),
+    }));
+
+    await run(
+      `
+        INSERT INTO order_items (
+          order_id, menu_item_id, quantity, price_at_order_time, notes, inventory_deduction_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+      `,
+      [orderId, menu_item_id, quantity, basePrice, notes, JSON.stringify(inventoryDeduction)]
     );
 
     for (const ing of recipeIngredients) {
@@ -899,5 +1168,6 @@ module.exports = {
   executeArchive,
   forceArchiveLeftovers,
   fetchOrderWithPayments,
+  cancelOrder,
   setBroadcast
 };

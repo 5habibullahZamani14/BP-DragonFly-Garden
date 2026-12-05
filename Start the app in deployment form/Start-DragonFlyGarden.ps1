@@ -62,16 +62,39 @@ function Invoke-NpmCommand {
 
     Add-Content -LiteralPath $setupLog -Value "[$(Get-Date -Format o)] $Description"
     Set-LauncherStatus -State 'working' -Message $Description
-    Push-Location $WorkingDirectory
-    $previousErrorActionPreference = $ErrorActionPreference
+    $stdoutPath = Join-Path $env:TEMP ("dragonfly-npm-{0}.stdout.log" -f [guid]::NewGuid().ToString('N'))
+    $stderrPath = Join-Path $env:TEMP ("dragonfly-npm-{0}.stderr.log" -f [guid]::NewGuid().ToString('N'))
+    $commandProcessor = if ($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot 'System32\cmd.exe' }
+    $commandLine = '/d /s /c ""{0}" {1}"' -f $NpmPath, ($Arguments -join ' ')
     try {
-        $ErrorActionPreference = 'Continue'
-        & $NpmPath @Arguments 2>&1 | Out-File -LiteralPath $setupLog -Encoding utf8 -Append
-        $exitCode = $LASTEXITCODE
+        $process = Start-Process `
+            -FilePath $commandProcessor `
+            -ArgumentList $commandLine `
+            -WorkingDirectory $WorkingDirectory `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput $stdoutPath `
+            -RedirectStandardError $stderrPath `
+            -Wait `
+            -PassThru
+        $exitCode = $process.ExitCode
+
+        foreach ($outputPath in @($stdoutPath, $stderrPath)) {
+            if (Test-Path -LiteralPath $outputPath -PathType Leaf) {
+                Get-Content -LiteralPath $outputPath | Out-File -LiteralPath $setupLog -Encoding utf8 -Append
+            }
+        }
     }
     finally {
-        $ErrorActionPreference = $previousErrorActionPreference
-        Pop-Location
+        foreach ($outputPath in @($stdoutPath, $stderrPath)) {
+            if (Test-Path -LiteralPath $outputPath -PathType Leaf) {
+                try {
+                    Remove-Item -LiteralPath $outputPath -ErrorAction Stop
+                }
+                catch {
+                    Add-Content -LiteralPath $setupLog -Value "[$(Get-Date -Format o)] Could not remove temporary npm output '$outputPath': $($_.Exception.Message)"
+                }
+            }
+        }
     }
     if ($exitCode -ne 0) {
         throw "$Description failed with exit code $exitCode. See the launcher log: $setupLog"

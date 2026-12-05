@@ -37,11 +37,11 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter }
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { LogOut, Settings, Users, PackageOpen, FileText, Grid3X3, ArrowLeft, Loader2, Mail, DollarSign, Utensils, MessageSquare, Image as ImageIcon, Power, Home } from "lucide-react";
+import { LogOut, Settings, Users, PackageOpen, FileText, Grid3X3, ArrowLeft, Loader2, Mail, DollarSign, Utensils, MessageSquare, Image as ImageIcon, Power, Home, RefreshCw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
-import { managerAuth, logoutManager, getManagerSession, sendPasswordResetEmail, fetchInventory, checkSystemVersion, requestSystemShutdown } from "@/lib/api";
+import { managerAuth, logoutManager, getManagerSession, sendPasswordResetEmail, fetchInventory, checkSystemVersion, requestSystemShutdown, requestSystemRestart } from "@/lib/api";
 import type { InventoryItem } from "@/lib/api";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
@@ -207,6 +207,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
   const [shutdownRequested, setShutdownRequested] = useState(false);
   const [shutdownConfirmationOpen, setShutdownConfirmationOpen] = useState(false);
   const [shutdownPending, setShutdownPending] = useState(false);
+  const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false);
+  const [restartPending, setRestartPending] = useState(false);
   const [settingsUpdateInProgress, setSettingsUpdateInProgress] = useState(false);
   const [inventoryAction, setInventoryAction] = useState<{subTab?: "overview" | "stock" | "recipes", editItemId?: number} | null>(null);
   const [settingsAlertRequest, setSettingsAlertRequest] = useState<{
@@ -493,6 +495,25 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
       notify("error", t("m.settings.shutdownError", { error: message }));
     } finally {
       setShutdownPending(false);
+    }
+  };
+
+  const handleConfirmRestart = async () => {
+    setRestartPending(true);
+    try {
+      const result = await requestSystemRestart();
+      if (!result.success) {
+        throw new Error(result.message || "The server did not accept the restart request.");
+      }
+      setShutdownRequested(true);
+      setRestartConfirmationOpen(false);
+      notifyServerShutdownRequested();
+    } catch (error: unknown) {
+      safeConsoleError("Server restart request failed", error);
+      const message = error instanceof Error ? error.message : String(error);
+      notify("error", t("m.settings.restartError", { error: message }));
+    } finally {
+      setRestartPending(false);
     }
   };
 
@@ -791,12 +812,26 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
               </PopoverContent>
             </Popover>
             <Button
+              variant="outline"
+              size="sm"
+              className="gap-2 rounded-full border-emerald-300 px-4 font-bold tracking-wide text-emerald-800 shadow-sm transition-all hover:bg-emerald-50 hover:shadow-md active:scale-95"
+              title={t("m.settings.restartEveryone")}
+              aria-label={t("m.settings.restartEveryone")}
+              disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
+              onClick={() => setRestartConfirmationOpen(true)}
+            >
+              {restartPending
+                ? <Loader2 className="h-4 w-4 animate-spin" />
+                : <RefreshCw className="h-4 w-4" />}
+              {t("m.settings.restartAction")}
+            </Button>
+            <Button
               variant="destructive"
               size="sm"
               className="gap-2 rounded-full px-4 font-bold tracking-wide shadow-sm transition-all hover:shadow-md active:scale-95"
               title={t("m.settings.shutdownEveryone")}
               aria-label={t("m.settings.shutdownEveryone")}
-              disabled={shutdownRequested || shutdownPending || settingsUpdateInProgress}
+              disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
               onClick={() => setShutdownConfirmationOpen(true)}
             >
               {shutdownPending
@@ -886,6 +921,58 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
                 {shutdownPending
                   ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("m.confirm")}</>
                   : "STOP"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={restartConfirmationOpen}
+          onOpenChange={(open) => {
+            if (!restartPending) setRestartConfirmationOpen(open);
+          }}
+        >
+          <DialogContent className="!h-auto !max-h-[90vh] !w-[min(94vw,36rem)] !max-w-none flex flex-col gap-0 overflow-y-auto rounded-2xl border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-sky-50 !p-0 sm:!p-0 shadow-2xl">
+            <div className="popup-frame-header p-6 pr-14">
+              <DialogHeader className="relative flex-row items-start gap-4 space-y-0 text-left">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-200 bg-white/80 text-emerald-700 shadow-sm">
+                  <RefreshCw className="h-6 w-6" />
+                </div>
+                <div className="space-y-2">
+                  <DialogTitle className="text-xl font-bold text-slate-900">
+                    {t("m.settings.restartTitle")}
+                  </DialogTitle>
+                  <DialogDescription className="text-sm leading-6 text-slate-600">
+                    {t("m.settings.restartBody")}
+                  </DialogDescription>
+                </div>
+              </DialogHeader>
+            </div>
+            <div className="p-6">
+              <div className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-white/75 px-4 py-3 shadow-sm">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <p className="text-sm leading-6 text-slate-700">
+                  {t("m.settings.restartDescription")}
+                </p>
+              </div>
+            </div>
+            <DialogFooter className="popup-frame-footer sticky bottom-0 mt-auto flex flex-col gap-2 px-6 py-4 sm:flex-row sm:justify-end sm:space-x-0">
+              <Button
+                variant="outline"
+                className="w-full rounded-full border-emerald-200 px-5 hover:bg-emerald-50 sm:w-auto"
+                onClick={() => setRestartConfirmationOpen(false)}
+                disabled={restartPending}
+              >
+                {t("m.cancel")}
+              </Button>
+              <Button
+                className="w-full rounded-full bg-emerald-700 px-6 text-white shadow-sm transition-all hover:bg-emerald-800 hover:shadow-md active:scale-95 sm:w-auto"
+                onClick={() => void handleConfirmRestart()}
+                disabled={restartPending}
+              >
+                {restartPending
+                  ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("m.settings.restarting")}</>
+                  : <><RefreshCw className="mr-2 h-4 w-4" />{t("m.settings.restartAction")}</>}
               </Button>
             </DialogFooter>
           </DialogContent>

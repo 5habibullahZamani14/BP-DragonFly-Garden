@@ -118,9 +118,15 @@ const cleanupBackupUpload = (req, res, next) => {
 const router = express.Router();
 let managementBroadcast = null;
 let shutdownHandler = null;
+let restartHandler = null;
+let restartInProgress = false;
 
 const setupShutdownHandler = (handler) => {
   shutdownHandler = handler;
+};
+
+const setupRestartHandler = (handler) => {
+  restartHandler = handler;
 };
 
 const authLimiter = rateLimit({
@@ -543,9 +549,36 @@ router.post("/system/shutdown", (req, res) => {
   }
 
   res.once("finish", () => {
-    setTimeout(() => shutdownHandler(), 500);
+    setTimeout(() => shutdownHandler("MANAGER_REQUEST"), 500);
   });
   return res.status(202).json({ success: true, message: "Server shutdown has been requested." });
+});
+
+/*
+ * POST /management/system/restart
+ * Schedule an independent restart worker before acknowledging, then gracefully
+ * close the current server so the worker can launch it again.
+ */
+router.post("/system/restart", async (_req, res, next) => {
+  if (!shutdownHandler || !restartHandler) {
+    return res.status(503).json({ success: false, message: "Server restart is unavailable." });
+  }
+  if (restartInProgress) {
+    return res.status(409).json({ success: false, message: "A server restart is already in progress." });
+  }
+
+  restartInProgress = true;
+  try {
+    await restartHandler();
+  } catch (error) {
+    restartInProgress = false;
+    return next(error);
+  }
+
+  res.once("finish", () => {
+    setTimeout(() => shutdownHandler("MANAGER_RESTART"), 500);
+  });
+  return res.status(202).json({ success: true, message: "Server restart has been requested." });
 });
 
 // ── Promotion Templates ───────────────────────────────────────────────────────
@@ -1014,3 +1047,4 @@ module.exports.setupMenuBroadcast = setupMenuBroadcast;
 module.exports.setupManagementBroadcast = setupManagementBroadcast;
 module.exports.setupDataCleanupBroadcast = setupDataCleanupBroadcast;
 module.exports.setupShutdownHandler = setupShutdownHandler;
+module.exports.setupRestartHandler = setupRestartHandler;

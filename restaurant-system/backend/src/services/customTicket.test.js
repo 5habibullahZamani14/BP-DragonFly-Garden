@@ -48,7 +48,7 @@ test("embedded images are validated, resized, and converted to monochrome PNG", 
   assert.equal(formatted.images.length, 1);
   const metadata = await sharp(formatted.images[0]).metadata();
   assert.equal(metadata.format, "png");
-  assert.ok(metadata.width <= 512);
+  assert.ok(metadata.width <= 576);
   assert.ok(metadata.height <= 2048);
   const { data, info } = await sharp(formatted.images[0])
     .removeAlpha()
@@ -62,6 +62,40 @@ test("embedded images are validated, resized, and converted to monochrome PNG", 
   }
 });
 
+test("thermal image conversion preserves grayscale shading as dithered dots", async () => {
+  const width = 9;
+  const height = 16;
+  const shades = [0, 32, 64, 96, 128, 160, 192, 224, 255];
+  const pixels = Buffer.alloc(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      pixels[y * width + x] = shades[x];
+    }
+  }
+  const png = await sharp(pixels, {
+    raw: { width, height, channels: 1 },
+  }).png().toBuffer();
+
+  const formatted = await formatCustomTicket(
+    `![Gradient](data:image/png;base64,${png.toString("base64")})`,
+  );
+  const { data } = await sharp(formatted.images[0]).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const blackDotsByColumn = shades.map((_shade, x) => {
+    let blackDots = 0;
+    for (let y = 0; y < height; y += 1) {
+      const pixel = data[y * width + x];
+      assert.ok(pixel === 0 || pixel === 255);
+      blackDots += pixel === 0 ? 1 : 0;
+    }
+    return blackDots;
+  });
+
+  assert.equal(blackDotsByColumn[0], height);
+  assert.ok(blackDotsByColumn[4] > 0 && blackDotsByColumn[4] < height);
+  assert.ok(blackDotsByColumn[1] > blackDotsByColumn[7]);
+  assert.equal(blackDotsByColumn[8], 0);
+});
+
 test("custom ticket validation rejects remote images and oversized text", () => {
   assert.throws(
     () => validateCustomTicket("![Remote](https://example.com/logo.png)"),
@@ -71,4 +105,9 @@ test("custom ticket validation rejects remote images and oversized text", () => 
     () => validateCustomTicket("x".repeat(4001)),
     /4,000 characters/,
   );
+});
+
+test("custom ticket validation accepts full-width photo payloads under the image limit", () => {
+  const image = `data:image/png;base64,${"A".repeat(96_000)}`;
+  assert.doesNotThrow(() => validateCustomTicket(`![Photo](${image})`));
 });

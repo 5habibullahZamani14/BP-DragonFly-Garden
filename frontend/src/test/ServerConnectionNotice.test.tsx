@@ -106,6 +106,53 @@ describe("ServerConnectionNotice", () => {
     expect(screen.getByRole("alert").textContent).toContain("connection.shutdownOfflineBody");
   });
 
+  it("returns to the app after a brief restart outage", async () => {
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "ok" }) })
+      .mockRejectedValueOnce(new Error("Connection refused"))
+      .mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) });
+
+    render(<Notice />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => notifyServerShutdownRequested());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByRole("status").textContent).toContain("connection.shutdownFinishingTitle");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(document.querySelector(".connection-outage-backdrop")).not.toBeInTheDocument();
+    expect(screen.getByRole("status").textContent).toContain("connection.restoredTitle");
+  });
+
+  it("clears restart notice if health polling misses the brief outage", async () => {
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) });
+
+    render(<Notice />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => notifyServerShutdownRequested());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(screen.getByRole("status").textContent).toContain("connection.shutdownFinishingTitle");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(document.querySelector(".connection-outage-backdrop")).not.toBeInTheDocument();
+    expect(screen.getByRole("status").textContent).toContain("connection.restoredTitle");
+  });
+
   it("distinguishes a live-update reconnect from an unavailable server", async () => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) });
     vi.mocked(useWebSocketConnectionStatus).mockReturnValue({

@@ -33,6 +33,8 @@ import bpDragonflyGardenLogo from "@/assets/bp-dragonfly-garden-logo.webp";
 import { QRCodeSVG } from "qrcode.react";
 import { formatDateTime12Hour } from "@/lib/timeFormat";
 import {
+  ditherTicketImage,
+  encodeThermalTicketPng,
   formatTicketMarkdown,
   hasTicketMarkdown,
   insertTicketImageAtSelection,
@@ -482,7 +484,7 @@ const prepareTicketImage = async (file: File): Promise<string> => {
   }
 
   for (
-    let scale = Math.min(1, 512 / image.naturalWidth, 2048 / image.naturalHeight);
+    let scale = Math.min(1, 576 / image.naturalWidth, 2048 / image.naturalHeight);
     scale >= 0.05;
     scale *= 0.75
   ) {
@@ -493,26 +495,15 @@ const prepareTicketImage = async (file: File): Promise<string> => {
     canvas.height = height;
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("Could not prepare the image for thermal printing.");
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
     context.fillStyle = "#fff";
     context.fillRect(0, 0, width, height);
     context.drawImage(image, 0, 0, width, height);
 
     const pixels = context.getImageData(0, 0, width, height);
-    for (let index = 0; index < pixels.data.length; index += 4) {
-      const alpha = pixels.data[index + 3] / 255;
-      const luminance = (
-        pixels.data[index] * 0.299 +
-        pixels.data[index + 1] * 0.587 +
-        pixels.data[index + 2] * 0.114
-      ) * alpha + 255 * (1 - alpha);
-      const mono = luminance < 150 ? 0 : 255;
-      pixels.data[index] = mono;
-      pixels.data[index + 1] = mono;
-      pixels.data[index + 2] = mono;
-      pixels.data[index + 3] = 255;
-    }
-    context.putImageData(pixels, 0, 0);
-    const dataUrl = canvas.toDataURL("image/png");
+    ditherTicketImage(pixels.data, width, height);
+    const dataUrl = await encodeThermalTicketPng(pixels.data, width, height);
     if (isTicketImageDataUrl(dataUrl)) return dataUrl;
   }
   throw new Error("The processed image is too large to fit in the ticket request.");
@@ -1409,7 +1400,7 @@ export const SettingsTab = ({
         : `${currentText}${currentText.endsWith("\n") ? "" : "\n"}${markdown}`;
       if (nextText.length > MAX_TICKET_SOURCE_LENGTH) {
         if (editor) editor.textContent = currentText;
-        throw new Error("Custom ticket content exceeds the 80 KB limit.");
+        throw new Error("Custom ticket content exceeds the 120 KB limit.");
       }
       setTicketPreview(nextText);
     } catch (error) {
@@ -2279,7 +2270,7 @@ export const SettingsTab = ({
               </AccordionContent>
             </AccordionItem>
 
-            {/* ── Receipt Copy Counts ───────────────────────────────────────────── */}
+            {/* ── Receipt Settings and Copy Count ──────────────────────────────── */}
             <AccordionItem value="receipt-copies" className="border rounded-lg bg-card mb-4">
               <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/50">
                 <div className="text-left flex items-center gap-2">

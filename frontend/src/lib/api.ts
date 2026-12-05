@@ -767,6 +767,18 @@ export const fetchPaidOrders = async (qr: string): Promise<PaymentOrder[]> => {
   return data || [];
 };
 
+export const setPaymentMenuItemAvailability = async (
+  qr: string,
+  menuItemId: number,
+  isAvailable: boolean,
+): Promise<{ id: number; is_available: boolean }> => {
+  return await safeFetch<{ id: number; is_available: boolean }>(`/payments/menu-items/${menuItemId}/availability`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ is_available: isAvailable }),
+  }, qr);
+};
+
 export const fetchPaymentMethods = async (qr: string): Promise<PaymentMethod[]> => {
   const data = await safeFetch<PaymentMethod[]>("/payments/methods", undefined, qr);
   return data || [];
@@ -1538,6 +1550,12 @@ export const performSystemUpdate = async (targetCommit: string): Promise<UpdateR
 
 export const requestSystemShutdown = async (): Promise<{ success: boolean; message: string }> =>
   safeFetch<{ success: boolean; message: string }>("/management/system/shutdown", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+
+export const requestSystemRestart = async (): Promise<{ success: boolean; message: string }> =>
+  safeFetch<{ success: boolean; message: string }>("/management/system/restart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
   });

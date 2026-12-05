@@ -11,7 +11,8 @@
  */
 
 const db = require("../database/db");
-const { all, run, getDefaultPatternImage, invalidateDefaultPatternCache, clearCachePattern } = require("../utils/dbUtils");
+const { all, get, run, getDefaultPatternImage, invalidateDefaultPatternCache, clearCachePattern } = require("../utils/dbUtils");
+const { createHttpError } = require("../middleware/validation");
 
 const fs = require("fs");
 const path = require("path");
@@ -85,12 +86,6 @@ const getMenu = async (req, res) => {
       menu_items.card_size,
       menu_items.type,
       menu_items.is_dynamic_price,
-      (
-        SELECT CASE WHEN MIN(ii.current_stock - (mii.quantity_required / COALESCE(ii.usage_conversion, 1.0))) < 0 THEN 1 ELSE 0 END
-        FROM menu_item_ingredients mii
-        JOIN inventory_items ii ON mii.inventory_item_id = ii.id
-        WHERE mii.menu_item_id = menu_items.id
-      ) AS is_sold_out,
       categories.id as category_id,
       categories.name as category,
       categories.name as category_name
@@ -114,7 +109,7 @@ const getMenu = async (req, res) => {
       is_promo: !!row.is_promo,
       promo_affects_price: !!row.promo_affects_price,
       promo_discount_percent: row.promo_discount_percent !== null && row.promo_discount_percent !== undefined ? Number(row.promo_discount_percent) : null,
-      is_sold_out: !row.is_available || !!row.is_sold_out,
+      is_sold_out: !row.is_available,
       is_dynamic_price: !!row.is_dynamic_price,
       card_size: row.card_size || 'normal',
       default_pattern_image_url: defaultPatternImage,
@@ -381,6 +376,27 @@ const updateMenuItem = async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
+};
+
+const setMenuItemAvailability = async (id, isAvailable) => {
+  const menuItemId = Number(id);
+  if (!Number.isSafeInteger(menuItemId) || menuItemId < 1) {
+    throw createHttpError(400, "Invalid menu item ID.");
+  }
+  if (typeof isAvailable !== "boolean") {
+    throw createHttpError(400, "Availability must be a boolean.");
+  }
+
+  const menuItem = await get("SELECT id FROM menu_items WHERE id = ?", [menuItemId]);
+  if (!menuItem) {
+    throw createHttpError(404, "Menu item not found.");
+  }
+
+  await run("UPDATE menu_items SET is_available = ? WHERE id = ?", [
+    isAvailable ? 1 : 0,
+    menuItemId,
+  ]);
+  return { id: menuItemId, is_available: isAvailable };
 };
 
 const deleteMenuItem = async (req, res) => {
@@ -1327,7 +1343,7 @@ const applyPromotionToAll = async (req, res) => {
 
 module.exports = {
   getMenu, getCategories, recomputePopular, getRecommendations,
-  createMenuItem, updateMenuItem, deleteMenuItem, uploadMenuItemImage,
+  createMenuItem, updateMenuItem, setMenuItemAvailability, deleteMenuItem, uploadMenuItemImage,
   createPattern, getPatterns, updatePattern, deletePattern,
   uploadMenuItemPatternImage, updateMenuItemPattern,
   getRepoSections, createRepoSection, updateRepoSection, deleteRepoSection,

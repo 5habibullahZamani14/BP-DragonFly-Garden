@@ -10,7 +10,6 @@ import {
   fetchLargeOrderApprovalRequests,
   rejectLargeOrderRequest,
   type LargeOrderApprovalRequest,
-  type OrderApprovalShortage,
 } from "@/lib/api";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { useWebSocket } from "@/lib/useWebSocket";
@@ -20,20 +19,6 @@ interface LargeOrderApprovalPanelProps {
   qrCode: string;
   notify: (kind: "success" | "error", text: string) => void;
 }
-
-const isShortageList = (value: unknown): value is OrderApprovalShortage[] =>
-  Array.isArray(value) && value.every((item) =>
-    typeof item === "object" &&
-    item !== null &&
-    "name" in item &&
-    typeof item.name === "string" &&
-    "requiredAmount" in item &&
-    typeof item.requiredAmount === "number" &&
-    "currentStock" in item &&
-    typeof item.currentStock === "number" &&
-    "shortfall" in item &&
-    typeof item.shortfall === "number",
-  );
 
 export const LargeOrderApprovalPanel = ({
   qrCode,
@@ -121,32 +106,9 @@ export const LargeOrderApprovalPanel = ({
       setConfirmationText("");
       notify("success", t("payment.largeOrderApproved", "Large order approved and sent to the kitchen."));
     } catch (error) {
-      const body = error && typeof error === "object" && "body" in error
-        ? (error as { body?: unknown }).body
-        : null;
-      const details = body && typeof body === "object" && "details" in body
-        ? (body as { details?: unknown }).details
-        : null;
-      const detailObject = details && typeof details === "object"
-        ? details as { shortages?: unknown; requiredConfirmation?: unknown }
-        : null;
-      if (
-        detailObject &&
-        typeof detailObject.requiredConfirmation === "string" &&
-        isShortageList(detailObject.shortages)
-      ) {
-        setSelectedRequest((current) => current ? {
-          ...current,
-          shortages: detailObject.shortages,
-          required_confirmation: detailObject.requiredConfirmation as string,
-        } : current);
-        setConfirmationText("");
-        notify("error", t("payment.largeOrderStockChanged", "Stock changed. Review the updated shortage and confirm again."));
-      } else {
-        await refreshIfAlreadyResolved(error);
-        safeConsoleError("Failed to approve large-order request", error);
-        notify("error", error instanceof Error ? error.message : t("payment.largeOrderResolveFailed", "Could not resolve this request."));
-      }
+      await refreshIfAlreadyResolved(error);
+      safeConsoleError("Failed to approve large-order request", error);
+      notify("error", error instanceof Error ? error.message : t("payment.largeOrderResolveFailed", "Could not resolve this request."));
     } finally {
       setIsResolving(false);
     }
@@ -242,11 +204,12 @@ export const LargeOrderApprovalPanel = ({
                 {selectedRequest.items.map((item) => `${item.quantity} × ${item.item_name}`).join(", ")}
               </p>
               {selectedRequest.shortages.length > 0 && (
-                <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+                <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                   <p className="mb-1 flex items-center gap-2 font-bold">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
-                    {t("payment.stockOverrideWarning", "Approving will create this order despite the shortages and may make inventory negative. The override will be logged.")}
+                    {t("payment.inventoryAdvisoryTitle", "Inventory advisory only")}
                   </p>
+                  <p className="mb-2">{t("payment.inventoryAdvisory", "This large order can still be approved. Recording it will track usage and may make stock negative.")}</p>
                   {selectedRequest.shortages.map((shortage) => (
                     <p key={shortage.inventoryItemId}>
                       {shortage.name}: {shortage.requiredAmount.toLocaleString()} {shortage.unit || ""}

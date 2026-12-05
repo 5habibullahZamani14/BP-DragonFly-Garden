@@ -25,14 +25,13 @@ const {
   createOrder,
   findRecipeStockShortagesForItems,
   LARGE_ORDER_CONFIRMATION,
-  STOCK_SHORTAGE_CONFIRMATION,
   getOrder,
   getOrders,
   getActiveTableOrders,
   customerArchiveOrder,
   getCustomerArchivedOrdersForTable,
 } = require("../controllers/orderController");
-const { fetchOrderWithPayments, processPayment } = require("../controllers/paymentController");
+const { processPayment, cancelOrder } = require("../controllers/paymentController");
 const {
   asyncHandler,
   validateOrderCreation,
@@ -358,9 +357,7 @@ const orderRoutes = (broadcast) => {
           item_name: namesById.get(item.menu_item_id) || "Unavailable menu item",
         })),
         shortages,
-        required_confirmation: shortages.length > 0
-          ? STOCK_SHORTAGE_CONFIRMATION
-          : LARGE_ORDER_CONFIRMATION,
+        required_confirmation: LARGE_ORDER_CONFIRMATION,
       };
     }));
 
@@ -706,48 +703,14 @@ const orderRoutes = (broadcast) => {
     const orderId = req.params.id;
     const { employee_id, employee_name } = req.body || {};
 
-    const order = await get("SELECT id, status, payment_status FROM orders WHERE id = ?", [orderId]);
-    if (!order) {
-      return res.status(404).json({ error: "Order not found" });
-    }
-
-    if (order.payment_status !== "unpaid") {
-      return res.status(400).json({ error: "Only unpaid orders can be cancelled" });
-    }
-
-    const cancelledOrder = await fetchOrderWithPayments(orderId);
-    if (!cancelledOrder) {
-      return res.status(404).json({ error: "Order not found" });
-    }
-
-    await run(`UPDATE orders SET status = 'cancelled', payment_status = 'cancelled' WHERE id = ?`, [orderId]);
-    await run(
-      `INSERT INTO archived_orders (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, order_data)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        cancelledOrder.id,
-        cancelledOrder.table_id,
-        'cancelled',
-        cancelledOrder.total_price,
-        cancelledOrder.vat_rate,
-        cancelledOrder.service_charge_rate,
-        'cancelled',
-        cancelledOrder.created_at,
-        cancelledOrder.daily_ticket_number,
-        JSON.stringify(cancelledOrder),
-      ]
-    );
-
-    await logArchive("ORDER_CANCELLED", orderId, `Order #${orderId}`, {
-      order_id: orderId,
-      previous_status: order.status,
-      payment_status: order.payment_status,
-      cancelled_at: new Date().toISOString(),
-    }, { id: employee_id, name: employee_name });
+    const cancellation = await cancelOrder(orderId, { employee_id, employee_name });
 
     const updatedOrder = await getOrder(orderId);
     broadcast({ type: "ORDER_STATUS_UPDATE", payload: updatedOrder });
-    
+    if (cancellation.inventoryRestored) {
+      broadcast({ type: "MENU_UPDATE", payload: { reason: "order_inventory_restored" } });
+    }
+
     res.json(updatedOrder);
   }));
 

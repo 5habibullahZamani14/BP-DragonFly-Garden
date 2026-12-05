@@ -637,6 +637,7 @@ const initializeDatabase = async () => {
   await ensureColumn("order_items", "notes", "TEXT");
   await ensureColumn("order_items", "item_status", "TEXT NOT NULL DEFAULT 'queue'");
   await ensureColumn("order_items", "options_json", "TEXT");
+  await ensureColumn("order_items", "inventory_deduction_json", "TEXT");
 
 
   await ensureColumn("order_status_history", "order_id", "INTEGER NOT NULL");

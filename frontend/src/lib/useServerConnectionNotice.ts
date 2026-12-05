@@ -27,6 +27,7 @@ const SERVER_SHUTDOWN_REQUESTED_EVENT = "dragonfly:server-shutdown-requested";
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_REQUEST_TIMEOUT_MS = 2500;
 const WEBSOCKET_DISCONNECT_GRACE_MS = 5000;
+const SHUTDOWN_HEALTHY_RECOVERY_GRACE_MS = HEALTH_CHECK_INTERVAL_MS * 2;
 
 export const notifyServerShutdownRequested = () => {
   if (typeof window !== "undefined") {
@@ -47,6 +48,8 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
   const [shutdownFinishing, setShutdownFinishing] = useState(false);
   const consecutiveFailures = useRef(0);
   const shutdownRequestedRef = useRef(false);
+  const shutdownRequestedAt = useRef<number | null>(null);
+  const shutdownObservedOffline = useRef(false);
   const { activeConnections, connectedConnections } = useWebSocketConnectionStatus();
 
   useEffect(() => {
@@ -58,6 +61,8 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
 
     const handleShutdownRequested = () => {
       shutdownRequestedRef.current = true;
+      shutdownRequestedAt.current = Date.now();
+      shutdownObservedOffline.current = false;
       setShutdownRequested(true);
       setShutdownFinishing(false);
       if (shutdownProgressTimer !== undefined) window.clearTimeout(shutdownProgressTimer);
@@ -84,14 +89,24 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
 
         if (!active) return;
         const wasOffline = consecutiveFailures.current >= 2;
+        const shutdownRecovered = shutdownRequestedRef.current && (
+          shutdownObservedOffline.current ||
+          (
+            shutdownRequestedAt.current !== null &&
+            Date.now() - shutdownRequestedAt.current >= SHUTDOWN_HEALTHY_RECOVERY_GRACE_MS
+          )
+        );
         consecutiveFailures.current = 0;
-        if (shutdownRequestedRef.current && wasOffline) {
+        if (shutdownRecovered) {
           shutdownRequestedRef.current = false;
+          shutdownRequestedAt.current = null;
+          shutdownObservedOffline.current = false;
           setShutdownRequested(false);
           setShutdownFinishing(false);
         }
-        setServerHealth(wasOffline ? "restored" : "online");
-        if (wasOffline) {
+        const connectionRestored = wasOffline || shutdownRecovered;
+        setServerHealth(connectionRestored ? "restored" : "online");
+        if (connectionRestored) {
           recoveryTimer = window.setTimeout(() => {
             setServerHealth("online");
           }, 3000);
@@ -101,6 +116,7 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
         if (recoveryTimer !== undefined) window.clearTimeout(recoveryTimer);
         recoveryTimer = undefined;
         if (shutdownRequestedRef.current) {
+          shutdownObservedOffline.current = true;
           setShutdownFinishing(true);
           if (shutdownProgressTimer !== undefined) window.clearTimeout(shutdownProgressTimer);
           shutdownProgressTimer = undefined;

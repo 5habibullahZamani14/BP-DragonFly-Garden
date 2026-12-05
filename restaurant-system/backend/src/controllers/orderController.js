@@ -10,7 +10,7 @@
  *
  * A few design decisions worth noting:
  *   - Inventory is deducted at order creation time, not when the order is served.
- *     This was the simplest approach that gives the manager useful stock tracking.
+ *     Stock levels are tracked but do not determine menu availability or block orders.
  *   - Order status can be updated at two levels: the overall order status
  *     (queue/preparing/ready) and individual item statuses. The overall status
  *     is automatically derived from the item statuses by deriveOrderStatus.
@@ -24,7 +24,6 @@ const { createHttpError } = require("../middleware/validation");
 const { findRecipeStockShortages } = require("../utils/recipeStockAvailability");
 
 const LARGE_ORDER_CONFIRMATION = "APPROVE LARGE ORDER";
-const STOCK_SHORTAGE_CONFIRMATION = "APPROVE ORDER WITH STOCK SHORTAGE";
 
 /* Standard Promise wrappers for the three SQLite operations used in this file. */
 const all = (sql, params = []) =>
@@ -298,29 +297,13 @@ const createOrder = async (orderData, approvalOptions = null) => {
       }
     }
 
-    const shortages = await findRecipeStockShortagesForItems(items);
-    if (approvalOptions) {
-      const requiredConfirmation = shortages.length > 0
-        ? STOCK_SHORTAGE_CONFIRMATION
-        : LARGE_ORDER_CONFIRMATION;
-      if (approvalOptions.confirmationText !== requiredConfirmation) {
-        const error = createHttpError(
-          409,
-          shortages.length > 0
-            ? "Ingredients are insufficient. Review the shortages and explicitly confirm the stock override."
-            : "This large order requires explicit staff confirmation.",
-          { shortages, requiredConfirmation },
-        );
-        error.code = "ORDER_APPROVAL_CONFIRMATION_REQUIRED";
-        throw error;
-      }
-    } else if (shortages.length > 0) {
+    if (approvalOptions && approvalOptions.confirmationText !== LARGE_ORDER_CONFIRMATION) {
       const error = createHttpError(
         409,
-        `Not enough ${shortages[0].name} in stock to fulfill this order.`,
-        { shortages },
+        "This large order requires explicit staff confirmation.",
+        { requiredConfirmation: LARGE_ORDER_CONFIRMATION },
       );
-      error.code = "INSUFFICIENT_RECIPE_STOCK";
+      error.code = "ORDER_APPROVAL_CONFIRMATION_REQUIRED";
       throw error;
     }
 
@@ -446,12 +429,40 @@ const createOrder = async (orderData, approvalOptions = null) => {
           })))
         : null;
 
+      /*
+       * Deduct ingredients from inventory. If no recipe is defined for a menu
+       * item, this loop simply has no rows to iterate and nothing is deducted.
+       */
+      const ingredients = await all(
+        `SELECT m.inventory_item_id, m.quantity_required, i.usage_conversion, i.name
+         FROM menu_item_ingredients m
+         JOIN inventory_items i ON m.inventory_item_id = i.id
+         WHERE m.menu_item_id = ?`,
+        [item.menu_item_id]
+      );
+
+      const inventoryDeduction = ingredients.map((ing) => ({
+        inventory_item_id: ing.inventory_item_id,
+        name: ing.name,
+        amount_per_portion: ing.quantity_required / (ing.usage_conversion || 1.0),
+      }));
       const itemInsert = await run(
         `
-          INSERT INTO order_items (order_id, menu_item_id, quantity, price_at_order_time, notes, options_json)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO order_items (
+            order_id, menu_item_id, quantity, price_at_order_time, notes, options_json,
+            inventory_deduction_json
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?)
         `,
-        [orderId, item.menu_item_id, item.quantity, effectivePrice, item.notes, optionsJson]
+        [
+          orderId,
+          item.menu_item_id,
+          item.quantity,
+          effectivePrice,
+          item.notes,
+          optionsJson,
+          JSON.stringify(inventoryDeduction),
+        ]
       );
 
       insertedOrderItems.push({
@@ -463,19 +474,6 @@ const createOrder = async (orderData, approvalOptions = null) => {
         options_json: optionsJson,
         item_name: menuItem.name,
       });
-
-
-      /*
-       * Deduct ingredients from inventory. If no recipe is defined for a menu
-       * item, this loop simply has no rows to iterate and nothing is deducted.
-       */
-      const ingredients = await all(
-        `SELECT m.inventory_item_id, m.quantity_required, i.usage_conversion, i.name 
-         FROM menu_item_ingredients m
-         JOIN inventory_items i ON m.inventory_item_id = i.id
-         WHERE m.menu_item_id = ?`,
-        [item.menu_item_id]
-      );
 
       for (const ing of ingredients) {
         const amountToDeduct = (ing.quantity_required * item.quantity) / (ing.usage_conversion || 1.0);
@@ -495,7 +493,13 @@ const createOrder = async (orderData, approvalOptions = null) => {
               approvalOptions?.actor?.id || null,
               approvalOptions?.actor?.name || (approvalOptions ? "Payment Counter" : "System (Customer Order)"),
               ing.inventory_item_id.toString(), ing.name,
-              JSON.stringify({ Deducted: amountToDeduct, Ingredient: ing.name, Recipe: menuItem.name, Order: `#${orderId}` })
+              JSON.stringify({
+                Deducted: amountToDeduct,
+                Ingredient: ing.name,
+                Recipe: menuItem.name,
+                Menu_Item_Id: item.menu_item_id,
+                Order: `#${orderId}`,
+              })
             ]
           );
         }
@@ -541,8 +545,7 @@ const createOrder = async (orderData, approvalOptions = null) => {
               menu_item_id: item.menu_item_id,
               quantity: item.quantity,
             })),
-            stock_shortages: shortages,
-            stock_override: shortages.length > 0,
+            approval_reason: "exceptional_order_size",
           }),
         ],
       );
@@ -772,7 +775,6 @@ const markOrderPaid = async (orderId) => {
 
 module.exports = {
   LARGE_ORDER_CONFIRMATION,
-  STOCK_SHORTAGE_CONFIRMATION,
   createOrder,
   findRecipeStockShortagesForItems,
   getOrder,
