@@ -54,7 +54,8 @@ function Test-BackendPortListening {
 
 function Invoke-NpmCommand {
     param(
-        [Parameter(Mandatory = $true)][string]$NpmPath,
+        [Parameter(Mandatory = $true)][string]$NodePath,
+        [Parameter(Mandatory = $true)][string]$NpmCliPath,
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
         [Parameter(Mandatory = $true)][string[]]$Arguments,
         [Parameter(Mandatory = $true)][string]$Description
@@ -64,12 +65,11 @@ function Invoke-NpmCommand {
     Set-LauncherStatus -State 'working' -Message $Description
     $stdoutPath = Join-Path $env:TEMP ("dragonfly-npm-{0}.stdout.log" -f [guid]::NewGuid().ToString('N'))
     $stderrPath = Join-Path $env:TEMP ("dragonfly-npm-{0}.stderr.log" -f [guid]::NewGuid().ToString('N'))
-    $commandProcessor = if ($env:ComSpec) { $env:ComSpec } else { Join-Path $env:SystemRoot 'System32\cmd.exe' }
-    $commandLine = '/d /s /c ""{0}" {1}"' -f $NpmPath, ($Arguments -join ' ')
+    $argumentList = @("`"$NpmCliPath`"") + $Arguments
     try {
         $process = Start-Process `
-            -FilePath $commandProcessor `
-            -ArgumentList $commandLine `
+            -FilePath $NodePath `
+            -ArgumentList $argumentList `
             -WorkingDirectory $WorkingDirectory `
             -WindowStyle Hidden `
             -RedirectStandardOutput $stdoutPath `
@@ -296,6 +296,10 @@ try {
     if (-not $npmCommand) {
         throw 'npm was not found. Reinstall Node.js with npm included.'
     }
+    $npmCliPath = Join-Path (Split-Path -Parent $npmCommand.Source) 'node_modules\npm\bin\npm-cli.js'
+    if (-not (Test-Path -LiteralPath $npmCliPath -PathType Leaf)) {
+        throw "The npm CLI was not found at $npmCliPath. Reinstall Node.js with npm included."
+    }
 
     New-Item -ItemType Directory -Path $logsPath -Force | Out-Null
     Add-Content -LiteralPath $setupLog -Value "[$(Get-Date -Format o)] Starting DragonFly Garden for role '$Role'."
@@ -347,10 +351,10 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath (Join-Path $backendPath 'node_modules') -PathType Container)) {
-        Invoke-NpmCommand -NpmPath $npmCommand.Source -WorkingDirectory $backendPath -Arguments @('ci') -Description 'Installing backend dependencies...'
+        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $backendPath -Arguments @('ci') -Description 'Installing backend dependencies...'
     }
     if (-not (Test-Path -LiteralPath (Join-Path $frontendPath 'node_modules') -PathType Container)) {
-        Invoke-NpmCommand -NpmPath $npmCommand.Source -WorkingDirectory $frontendPath -Arguments @('ci') -Description 'Installing frontend dependencies...'
+        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $frontendPath -Arguments @('ci') -Description 'Installing frontend dependencies...'
     }
     if (Test-FrontendBuildCurrent) {
         Add-Content -LiteralPath $setupLog -Value "[$(Get-Date -Format o)] Reusing the current production frontend build."
@@ -361,7 +365,7 @@ try {
             throw "Frontend build secret scan failed with exit code $LASTEXITCODE."
         }
     } else {
-        Invoke-NpmCommand -NpmPath $npmCommand.Source -WorkingDirectory $frontendPath -Arguments @('run', 'build') -Description 'Building the production frontend...'
+        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $frontendPath -Arguments @('run', 'build') -Description 'Building the production frontend...'
     }
 
     Set-LauncherStatus -State 'working' -Message 'Starting the backend...'

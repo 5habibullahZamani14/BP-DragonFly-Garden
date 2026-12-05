@@ -75,6 +75,23 @@ describe("Index customer QR routing", () => {
   });
 });
 
+describe("Index manager routing after server recovery", () => {
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState({}, "", "/");
+    vi.clearAllMocks();
+  });
+
+  it("renders the manager dashboard from the manager URL after recovery", async () => {
+    window.history.replaceState({}, "", "/?view=manager");
+    vi.mocked(useServerConnectionNotice).mockReturnValue("restored");
+
+    render(<Index />);
+
+    expect(await screen.findByTestId("manager-view")).toBeInTheDocument();
+  });
+});
+
 describe("Index rejects retired shortcut URLs", () => {
   afterEach(() => {
     cleanup();

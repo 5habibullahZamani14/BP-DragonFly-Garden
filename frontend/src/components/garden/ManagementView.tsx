@@ -507,7 +507,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
       }
       setShutdownRequested(true);
       setRestartConfirmationOpen(false);
-      notifyServerShutdownRequested();
+      notifyServerShutdownRequested(() => window.location.reload());
     } catch (error: unknown) {
       safeConsoleError("Server restart request failed", error);
       const message = error instanceof Error ? error.message : String(error);

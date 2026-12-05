@@ -107,6 +107,7 @@ describe("ServerConnectionNotice", () => {
   });
 
   it("returns to the app after a brief restart outage", async () => {
+    const reload = vi.fn();
     fetchMock
       .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "ok" }) })
       .mockRejectedValueOnce(new Error("Connection refused"))
@@ -118,7 +119,7 @@ describe("ServerConnectionNotice", () => {
       await Promise.resolve();
     });
 
-    act(() => notifyServerShutdownRequested());
+    act(() => notifyServerShutdownRequested(reload));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
@@ -129,9 +130,11 @@ describe("ServerConnectionNotice", () => {
     });
     expect(document.querySelector(".connection-outage-backdrop")).not.toBeInTheDocument();
     expect(screen.getByRole("status").textContent).toContain("connection.restoredTitle");
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("clears restart notice if health polling misses the brief outage", async () => {
+    const reload = vi.fn();
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) });
 
     render(<Notice />);
@@ -140,7 +143,7 @@ describe("ServerConnectionNotice", () => {
       await Promise.resolve();
     });
 
-    act(() => notifyServerShutdownRequested());
+    act(() => notifyServerShutdownRequested(reload));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
@@ -151,6 +154,7 @@ describe("ServerConnectionNotice", () => {
     });
     expect(document.querySelector(".connection-outage-backdrop")).not.toBeInTheDocument();
     expect(screen.getByRole("status").textContent).toContain("connection.restoredTitle");
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("distinguishes a live-update reconnect from an unavailable server", async () => {

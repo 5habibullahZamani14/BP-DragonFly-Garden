@@ -29,9 +29,11 @@ const HEALTH_REQUEST_TIMEOUT_MS = 2500;
 const WEBSOCKET_DISCONNECT_GRACE_MS = 5000;
 const SHUTDOWN_HEALTHY_RECOVERY_GRACE_MS = HEALTH_CHECK_INTERVAL_MS * 2;
 
-export const notifyServerShutdownRequested = () => {
+export const notifyServerShutdownRequested = (onRecovery?: () => void) => {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(SERVER_SHUTDOWN_REQUESTED_EVENT));
+    window.dispatchEvent(new CustomEvent(SERVER_SHUTDOWN_REQUESTED_EVENT, {
+      detail: { onRecovery },
+    }));
   }
 };
 
@@ -48,6 +50,7 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
   const [shutdownFinishing, setShutdownFinishing] = useState(false);
   const consecutiveFailures = useRef(0);
   const shutdownRequestedRef = useRef(false);
+  const recoveryCallbackRef = useRef<(() => void) | null>(null);
   const shutdownRequestedAt = useRef<number | null>(null);
   const shutdownObservedOffline = useRef(false);
   const { activeConnections, connectedConnections } = useWebSocketConnectionStatus();
@@ -59,7 +62,11 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
     let recoveryTimer: number | undefined;
     let shutdownProgressTimer: number | undefined;
 
-    const handleShutdownRequested = () => {
+    const handleShutdownRequested = (event: Event) => {
+      recoveryCallbackRef.current =
+        event instanceof CustomEvent && typeof event.detail?.onRecovery === "function"
+          ? event.detail.onRecovery
+          : null;
       shutdownRequestedRef.current = true;
       shutdownRequestedAt.current = Date.now();
       shutdownObservedOffline.current = false;
@@ -97,15 +104,20 @@ export const useServerConnectionNotice = (): ServerConnectionNoticeKind | null =
           )
         );
         consecutiveFailures.current = 0;
+        const connectionRestored = wasOffline || shutdownRecovered;
+        setServerHealth(connectionRestored ? "restored" : "online");
         if (shutdownRecovered) {
+          const onRecovery = recoveryCallbackRef.current;
+          recoveryCallbackRef.current = null;
           shutdownRequestedRef.current = false;
           shutdownRequestedAt.current = null;
           shutdownObservedOffline.current = false;
           setShutdownRequested(false);
           setShutdownFinishing(false);
+          if (onRecovery) {
+            onRecovery();
+          }
         }
-        const connectionRestored = wasOffline || shutdownRecovered;
-        setServerHealth(connectionRestored ? "restored" : "online");
         if (connectionRestored) {
           recoveryTimer = window.setTimeout(() => {
             setServerHealth("online");
