@@ -30,9 +30,15 @@ assume a model, width, or cutter based on an example in an old guide.
 3. Connect a phone/computer to the same trusted network. Open the published app address
    in a browser; do not assume the device will open it automatically.
 4. Sign in with the manager's credentials.
-5. In **Settings → Printer Management**, select the installed printer and submit a test
+5. In **Management → Employees**, set a private six-digit PIN for each Cashier or
+   payment-counter employee. Existing cashier records need a one-time PIN setup; their
+   employee ID and name alone are no longer sufficient to sign in. Give each employee
+   their PIN privately, and use the edit action to reset it if it is forgotten.
+6. Test the payment-counter sign-in with an assigned employee ID and PIN. Do not put
+   PINs in this guide, shared notes, or screenshots.
+7. In **Settings → Printer Management**, select the installed printer and submit a test
    print. Confirm the paper physically prints and check cutter behavior separately.
-6. Confirm the menu and existing data before accepting orders.
+8. Confirm the menu and existing data before accepting orders.
 
 ## If something fails
 

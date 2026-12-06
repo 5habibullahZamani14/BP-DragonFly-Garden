@@ -22,7 +22,7 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
           <button
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
-            className="absolute inset-y-0 right-2 flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+            className="!absolute inset-y-0 right-2 flex items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
             aria-label={showPassword ? "Hide password" : "Show password"}
           >
             {showPassword ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}

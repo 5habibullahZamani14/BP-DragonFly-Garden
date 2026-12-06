@@ -24,7 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { fetchInventory, createInventoryItem, updateInventoryStock, fetchRecipes, updateRecipe, fetchMenuItems } from "@/lib/api";
 import type { InventoryItem, MenuItem, Recipe, RecipeIngredient } from "@/lib/api";
@@ -400,7 +400,7 @@ export const InventoryTab = ({
                 </div>
               </AccordionTrigger>
               <AccordionContent className="px-4 pb-4 pt-1 text-blue-800 text-sm leading-relaxed border-t border-blue-100">
-                <p dangerouslySetInnerHTML={{ __html: t("m.invOverviewHelp") }} />
+                <div className="space-y-2" dangerouslySetInnerHTML={{ __html: t("guide.inventory.overview") }} />
                 <p className="pt-3 mt-3 border-t border-blue-200/50">
                   {t("m.helpFooterPrefix")}{" "}
                   <button type="button" onClick={() => document.getElementById('global-help-btn')?.click()} className="underline font-bold hover:text-blue-900">{t("m.helpClickHere")}</button>.
@@ -456,7 +456,7 @@ export const InventoryTab = ({
                 </div>
               </div>
               <ChartCardFooter
-                infoKey="m.healthChartInfo"
+                infoKey="guide.chart.health"
               />
             </div>
 
@@ -499,7 +499,7 @@ export const InventoryTab = ({
                 </div>
               </div>
               <ChartCardFooter
-                infoKey="m.menuComplexityInfo"
+                infoKey="guide.chart.complexity"
               />
             </div>
           </div>
@@ -516,8 +516,7 @@ export const InventoryTab = ({
                 </div>
               </AccordionTrigger>
               <AccordionContent className="px-4 pb-4 pt-1 text-blue-800 text-sm leading-relaxed border-t border-blue-100 space-y-2">
-                <p dangerouslySetInnerHTML={{ __html: t("m.invStockHelp1") }} />
-                <p>{t("m.invStockHelp2")}</p>
+                <div className="space-y-2" dangerouslySetInnerHTML={{ __html: t("guide.inventory.stock") }} />
                 <p className="pt-3 mt-3 border-t border-blue-200/50">
                   {t("m.helpFooterPrefix")}{" "}
                   <button type="button" onClick={() => document.getElementById('global-help-btn')?.click()} className="underline font-bold hover:text-blue-900">{t("m.helpClickHere")}</button>.
@@ -687,6 +686,7 @@ export const InventoryTab = ({
             <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>{t("m.editInvItem")}</DialogTitle>
+                <DialogDescription className="sr-only">{t("m.editInvItem")}</DialogDescription>
               </DialogHeader>
               {editingItem && (
                 <div className="space-y-4 pt-4">
@@ -762,7 +762,7 @@ export const InventoryTab = ({
                 </div>
               </AccordionTrigger>
               <AccordionContent className="px-4 pb-4 pt-1 text-blue-800 text-sm leading-relaxed border-t border-blue-100">
-                <p dangerouslySetInnerHTML={{ __html: t("m.invRecipesHelp") }} />
+                <div className="space-y-2" dangerouslySetInnerHTML={{ __html: t("guide.inventory.recipes") }} />
                 <p className="pt-3 mt-3 border-t border-blue-200/50">
                   {t("m.helpFooterPrefix")}{" "}
                   <button type="button" onClick={() => document.getElementById('global-help-btn')?.click()} className="underline font-bold hover:text-blue-900">{t("m.helpClickHere")}</button>.

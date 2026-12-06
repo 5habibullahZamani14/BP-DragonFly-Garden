@@ -55,6 +55,11 @@ const {
   verifyManagerCredentials,
 } = require("../utils/managerPassword");
 const { revokeStoredEmployeeSession } = require("../services/sessionRevocation");
+const {
+  createEmployeePinAuth,
+  hashEmployeePin,
+  isValidEmployeePin,
+} = require("../services/employeePinAuth");
 
 const redactUpdateError = (value) => redactText(value)
   .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1[REDACTED]@");
@@ -269,6 +274,14 @@ const get = (sql, params = []) =>
       resolve(row);
     });
   });
+
+const employeePinAuth = createEmployeePinAuth({ get, run });
+const EMPLOYEE_PUBLIC_COLUMNS = `
+  id, employee_id, name, department, salary, bonuses, shift_start, shift_end,
+  employment_type, contact_info, hire_date, is_archived,
+  CASE WHEN payment_counter_pin_hash IS NOT NULL AND payment_counter_pin_hash != ''
+    THEN 1 ELSE 0 END AS has_payment_counter_pin
+`;
 
 // Broadcast function for WebSocket events
 let broadcastFn = null;
@@ -842,6 +855,7 @@ const performDataReset = async (req, res, next) => {
         await run(`DELETE FROM categories`);
         await run(`DELETE FROM inventory_items`);
         await run(`DELETE FROM employees`);
+        await run(`DELETE FROM employee_login_attempts`);
         await run(`DELETE FROM payment_methods`);
         await run(`DELETE FROM grand_archive_logs`);
         await run(`DELETE FROM tables WHERE id <> 999 AND UPPER(TRIM(table_number)) <> 'R4M'`);
@@ -904,7 +918,7 @@ const performDataReset = async (req, res, next) => {
 const getEmployees = async (req, res, next) => {
   try {
     const { include_archived } = req.query;
-    let query = "SELECT * FROM employees";
+    let query = `SELECT ${EMPLOYEE_PUBLIC_COLUMNS} FROM employees`;
     if (include_archived !== "true") query += " WHERE is_archived = 0";
     query += " ORDER BY department, name";
     res.json(await all(query));
@@ -914,17 +928,30 @@ const getEmployees = async (req, res, next) => {
 /* createEmployee generates a unique ID and inserts the new employee record. */
 const createEmployee = async (req, res, next) => {
   try {
-    const { name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info } = req.body;
-    if (!name) return next(createHttpError(400, "Name is required"));
+    const {
+      name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info,
+      payment_counter_pin,
+    } = req.body;
+    if (typeof name !== "string" || !name.trim()) return next(createHttpError(400, "Name is required"));
+
+    const role = deriveEmployeeJwtRole(department);
+    if (role && !isValidEmployeePin(payment_counter_pin)) {
+      return next(createHttpError(400, "Cashier and payment-counter employees need a six-digit PIN."));
+    }
+    if (payment_counter_pin && !role) {
+      return next(createHttpError(400, "Only payment-counter employees can have a PIN."));
+    }
 
     const employee_id = await generateEmployeeId();
+    const pinHash = role ? await hashEmployeePin(payment_counter_pin) : null;
     const result = await run(
-      `INSERT INTO employees (employee_id, name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [employee_id, name, department, salary || 0, bonuses || 0, shift_start, shift_end, employment_type, contact_info]
+      `INSERT INTO employees
+        (employee_id, name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info, payment_counter_pin_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [employee_id, name.trim(), department, salary || 0, bonuses || 0, shift_start, shift_end, employment_type, contact_info, pinHash]
     );
 
-    const employee = await get("SELECT * FROM employees WHERE id = ?", [result.lastID]);
+    const employee = await get(`SELECT ${EMPLOYEE_PUBLIC_COLUMNS} FROM employees WHERE id = ?`, [result.lastID]);
     await createLog("EMPLOYEE", "CREATE", req.user?.id, req.user?.name, employee.employee_id, employee.name, employee);
     
     // Emit WebSocket event for employee update
@@ -945,7 +972,27 @@ const createEmployee = async (req, res, next) => {
 const updateEmployee = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info, is_archived } = req.body;
+    const {
+      name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info,
+      is_archived, payment_counter_pin,
+    } = req.body;
+    const currentEmployee = await get(
+      "SELECT employee_id, name, department, payment_counter_pin_hash FROM employees WHERE id = ?",
+      [id]
+    );
+    if (!currentEmployee) return next(createHttpError(404, "Employee not found"));
+
+    const nextDepartment = department ?? currentEmployee.department;
+    const nextRole = deriveEmployeeJwtRole(nextDepartment);
+    const pinProvided = payment_counter_pin !== undefined && payment_counter_pin !== "";
+    if (pinProvided && (!nextRole || !isValidEmployeePin(payment_counter_pin))) {
+      return next(createHttpError(400, "Enter a six-digit PIN for a payment-counter employee."));
+    }
+    if (nextRole && !currentEmployee.payment_counter_pin_hash && !pinProvided && Number(is_archived) !== 1) {
+      return next(createHttpError(400, "Set a six-digit PIN before enabling payment-counter access."));
+    }
+    const pinHash = pinProvided ? await hashEmployeePin(payment_counter_pin) : null;
+
     await run(
       `UPDATE employees SET
         name = COALESCE(?, name),
@@ -956,13 +1003,22 @@ const updateEmployee = async (req, res, next) => {
         shift_end = COALESCE(?, shift_end),
         employment_type = COALESCE(?, employment_type),
         contact_info = COALESCE(?, contact_info),
+        payment_counter_pin_hash = COALESCE(?, payment_counter_pin_hash),
         is_archived = COALESCE(?, is_archived)
        WHERE id = ?`,
-      [name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info, is_archived, id]
+      [name, department, salary, bonuses, shift_start, shift_end, employment_type, contact_info, pinHash, is_archived, id]
     );
-    const employee = await get("SELECT * FROM employees WHERE id = ?", [id]);
-    if (Number(employee?.is_archived) === 1) {
+    const employee = await get(`SELECT ${EMPLOYEE_PUBLIC_COLUMNS} FROM employees WHERE id = ?`, [id]);
+    const credentialsChanged = pinProvided ||
+      employee.name !== currentEmployee.name ||
+      employee.department !== currentEmployee.department ||
+      Number(employee.is_archived) === 1 ||
+      !deriveEmployeeJwtRole(employee.department);
+    if (credentialsChanged) {
       await revokeStoredEmployeeSession(db, employee.employee_id);
+    }
+    if (pinProvided || Number(employee.is_archived) === 1) {
+      await run("DELETE FROM employee_login_attempts WHERE employee_id = ?", [employee.employee_id]);
     }
     await createLog("EMPLOYEE", "UPDATE", req.user?.id, req.user?.name, employee.employee_id, employee.name, employee);
     
@@ -977,68 +1033,63 @@ const updateEmployee = async (req, res, next) => {
 };
 
 /*
- * verifyEmployee checks the employee ID and name.
+ * verifyEmployee checks the employee ID and private PIN.
  * It is a public verification endpoint so the cashier terminal does not require a manager token.
  */
 const verifyEmployee = async (req, res, next) => {
   try {
-    const { employee_id, name } = req.body;
-    if (!employee_id || !name) {
-      return res.status(400).json({ success: false, message: "Employee ID and Name are required" });
+    res.setHeader("Cache-Control", "no-store");
+    const { employee_id, pin } = req.body || {};
+    const result = await employeePinAuth.authenticate(employee_id, pin);
+
+    if (result.status === "locked") {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      return res.status(429).json({ success: false, message: "Too many incorrect PIN attempts. Please wait before trying again." });
+    }
+    if (result.status !== "authenticated") {
+      return res.status(401).json({ success: false, message: "Invalid employee credentials" });
     }
 
-    const employee = await get(
-      "SELECT employee_id, name, department FROM employees WHERE UPPER(employee_id) = ? AND LOWER(name) = ? AND is_archived = 0",
-      [employee_id.trim().toUpperCase(), name.trim().toLowerCase()]
+    if (!process.env.JWT_SECRET) {
+      console.error("JWT_SECRET not configured. Refusing to issue employee auth token.");
+      return res.status(500).json({ success: false, message: "Server misconfiguration: missing JWT secret" });
+    }
+
+    const { employee } = result;
+    const role = deriveEmployeeJwtRole(employee.department);
+    const sessionId = crypto.randomBytes(16).toString("hex");
+    const token = jwt.sign(
+      {
+        role,
+        id: employee.employee_id,
+        name: employee.name,
+        department: employee.department || null,
+        sessionId,
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: `${PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS / 60 / 60}h` }
     );
 
-    if (employee) {
-      const role = deriveEmployeeJwtRole(employee.department);
-      if (!role) {
-        return res.status(401).json({ success: false, message: "Invalid employee credentials" });
-      }
+    const sessionPayload = {
+      sessionId,
+      employee_id: employee.employee_id,
+      expiresAt: Date.now() + PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS * 1000,
+    };
+    await run(
+      "INSERT INTO restaurant_settings (key, value) VALUES ('payment_counter_session', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      [JSON.stringify(sessionPayload)]
+    );
 
-      if (!process.env.JWT_SECRET) {
-        console.error("JWT_SECRET not configured. Refusing to issue employee auth token.");
-        return res.status(500).json({ success: false, message: "Server misconfiguration: missing JWT secret" });
-      }
-
-      const sessionId = crypto.randomBytes(16).toString("hex");
-      const token = jwt.sign(
-        {
-          role,
-          id: employee.employee_id,
-          name: employee.name,
-          department: employee.department || null,
-          sessionId,
-        },
-        process.env.JWT_SECRET,
-        { expiresIn: `${PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS / 60 / 60}h` }
-      );
-
-      const sessionPayload = {
-        sessionId,
-        employee_id: employee.employee_id,
-        expiresAt: Date.now() + PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS * 1000,
-      };
-      await run(
-        "INSERT INTO restaurant_settings (key, value) VALUES ('payment_counter_session', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [JSON.stringify(sessionPayload)]
-      );
-
-      setAuthCookie(res, req, "payment_counter", token, PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS);
-      res.json({
-        success: true,
-        employee: {
-          id: employee.employee_id,
-          name: employee.name,
-          department: employee.department,
-          role
-        }
-      });
-    } else {
-      res.status(401).json({ success: false, message: "Invalid employee credentials" });
-    }
+    setAuthCookie(res, req, "payment_counter", token, PAYMENT_COUNTER_SESSION_MAX_AGE_SECONDS);
+    return res.json({
+      success: true,
+      employee: {
+        id: employee.employee_id,
+        name: employee.name,
+        department: employee.department,
+        role,
+      },
+    });
   } catch (error) { next(error); }
 };
 

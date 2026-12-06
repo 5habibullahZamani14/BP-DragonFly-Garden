@@ -586,6 +586,11 @@ const createDataCleanupService = ({ all, get, run, fileSystem = fs, publicDir })
     } else if (dataset === "archived_orders") {
       await run(`DELETE FROM archived_orders WHERE id IN (${placeholders})`, numericIds);
     } else if (dataset === "employees") {
+      await run(
+        `DELETE FROM employee_login_attempts
+         WHERE employee_id IN (SELECT employee_id FROM employees WHERE id IN (${placeholders}))`,
+        numericIds
+      );
       await run(`DELETE FROM employees WHERE id IN (${placeholders})`, numericIds);
     } else if (dataset === "staff_assistance") {
       await run(`DELETE FROM staff_assistance_requests WHERE id IN (${placeholders})`, numericIds);

@@ -7,10 +7,9 @@
  *
  * Technical highlights:
  *
- *   1. Shift Management: I implemented an employee-based login system.
- *      Staff enter their Employee ID and Name to "clock in" for their
- *      shift. Like the other views, I cache this session for 7 days
- *      in localStorage.
+ *   1. Shift Management: staff sign in with their Employee ID and private
+ *      six-digit PIN. The server issues the authenticated session cookie;
+ *      localStorage contains only non-secret display metadata.
  *
  *   2. Working Hours Enforcement: To ensure security, I added a background
  *      timer that checks the restaurant's operating hours every minute.
@@ -67,7 +66,7 @@ import {
 import type { MenuItem, OrderType, PaymentOrder, StaffAssistanceRequest } from "@/lib/api";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
-import { HelpModal, HelpSection } from "./HelpModal";
+import { createHelpSection, HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
 import { PosOrderModal } from "./PosOrderModal";
 import { LargeOrderApprovalPanel } from "./LargeOrderApprovalPanel";
@@ -158,7 +157,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   const { t } = useTranslation();
   const [loggedInEmployee, setLoggedInEmployee] = useState<Employee | null>(null);
   const [loginInputId, setLoginInputId] = useState("");
-  const [loginInputName, setLoginInputName] = useState("");
+  const [loginInputPin, setLoginInputPin] = useState("");
 
   const [unpaidOrders, setUnpaidOrders] = useState<PaymentOrder[]>([]);
   const [paidOrders, setPaidOrders] = useState<PaymentOrder[]>([]);
@@ -348,7 +347,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
       if (incoming?.id && current?.id && incoming.id !== current.id) {
         setLoggedInEmployee(null);
         setLoginInputId("");
-        setLoginInputName("");
+        setLoginInputPin("");
         localStorage.removeItem("paymentCounterLogin");
         releaseSessionLock(PAYMENT_COUNTER_SESSION_LOCK_KEY);
         notify("error", t("payment.sessionInUse"));
@@ -360,12 +359,12 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   }, [notify, t]);
 
   const handleLogin = async () => {
-    if (!loginInputId.trim() || !loginInputName.trim()) {
+    if (!loginInputId.trim() || !loginInputPin) {
       notify("error", t("payment.invalidLogin"));
       return;
     }
     try {
-      const result = await verifyEmployeeCredentials(loginInputId, loginInputName);
+      const result = await verifyEmployeeCredentials(loginInputId, loginInputPin);
       if (result.success && result.employee) {
         const sessionPayload = {
           id: result.employee.id,
@@ -379,18 +378,21 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
         }
         setLoggedInEmployee({ name: result.employee.name, id: result.employee.id });
         localStorage.setItem("paymentCounterLogin", JSON.stringify(sessionPayload));
+        setLoginInputPin("");
       } else {
         notify("error", t("payment.invalidLogin"));
       }
     } catch (error: unknown) {
       const message = getErrorMessage(error, "");
       if (message.includes("429")) {
-        notify("error", t("payment.rateLimited", "Too many login attempts. Please try again in 5 minutes."));
+        notify("error", t("payment.rateLimited", "Too many attempts. Wait for the cooldown to end or ask a manager for help."));
       } else if (message.includes("401")) {
         notify("error", t("payment.invalidLogin"));
       } else {
         notify("error", t("payment.failedVerify"));
       }
+    } finally {
+      setLoginInputPin("");
     }
   };
 
@@ -436,7 +438,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
     });
     setLoggedInEmployee(null);
     setLoginInputId("");
-    setLoginInputName("");
+    setLoginInputPin("");
     localStorage.removeItem("paymentCounterLogin");
     releaseSessionLock(PAYMENT_COUNTER_SESSION_LOCK_KEY);
   };
@@ -802,28 +804,41 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
             <CardDescription className="text-center">{t("payment.loginSub")}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div>
-              <Label htmlFor="login-id">{t("payment.empId")}</Label>
-              <Input
-                id="login-id"
-                value={loginInputId}
-                onChange={(e) => setLoginInputId(e.target.value)}
-                placeholder={t("payment.loginPlaceholderId")}
-              />
-            </div>
-            <div>
-              <Label htmlFor="login-name">{t("payment.empName")}</Label>
-              <Input
-                id="login-name"
-                value={loginInputName}
-                onChange={(e) => setLoginInputName(e.target.value)}
-                placeholder={t("payment.loginPlaceholderName")}
-                onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-              />
-            </div>
+            <form
+              id="payment-login-form"
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleLogin();
+              }}
+            >
+              <div>
+                <Label htmlFor="login-id">{t("payment.empId")}</Label>
+                <Input
+                  id="login-id"
+                  value={loginInputId}
+                  onChange={(e) => setLoginInputId(e.target.value)}
+                  placeholder={t("payment.loginPlaceholderId")}
+                />
+              </div>
+              <div>
+                <Label htmlFor="login-pin">{t("payment.empPin")}</Label>
+                <Input
+                  id="login-pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  value={loginInputPin}
+                  onChange={(e) => setLoginInputPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder={t("payment.loginPlaceholderPin")}
+                />
+              </div>
+            </form>
           </CardContent>
           <CardFooter>
-            <Button onClick={handleLogin} size="xl" className="w-full text-lg sm:h-12">{t("payment.loginBtn")}</Button>
+            <Button type="submit" form="payment-login-form" size="xl" className="w-full text-lg sm:h-12">{t("payment.loginBtn")}</Button>
           </CardFooter>
         </Card>
         </div>
@@ -865,15 +880,16 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
               <span className="text-sm font-semibold text-gray-800 min-w-0">
                 <LiveDateTime />
               </span>
-              <Badge variant="outline" className={
-                operationStatus === "workingTime" ? "bg-green-100 text-green-700 border-green-200" :
-                operationStatus === "overTime" ? "bg-orange-100 text-orange-700 border-orange-200" :
-                "bg-gray-100 text-gray-600 border-gray-200"
-              }>
-                {operationStatus === "workingTime" && t("payment.workingTime")}
-                {operationStatus === "overTime" && t("payment.overTime")}
-                {operationStatus === "outsideWorking" && t("payment.outsideWorking")}
-              </Badge>
+              {operationStatus !== "workingTime" && (
+                <Badge
+                  variant="outline"
+                  className={operationStatus === "overTime"
+                    ? "bg-orange-100 text-orange-700 border-orange-200"
+                    : "bg-gray-100 text-gray-600 border-gray-200"}
+                >
+                  {operationStatus === "overTime" ? t("payment.overTime") : t("payment.outsideWorking")}
+                </Badge>
+              )}
             </div>
             <span className="shrink-0 border-l border-gray-300 pl-2 text-xs font-medium text-gray-700 xl:pl-4 xl:text-sm">
               {t("payment.shift")}: <span className="text-green-700">{loggedInEmployee.name}</span>
@@ -1289,8 +1305,9 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                   value={paymentAmount} 
                                   onChange={e => setPaymentAmount(e.target.value)}
                                   onKeyDown={e => {
-                                    if (e.key === 'Enter' && !isProcessing) {
-                                      handleProcessPayment();
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      if (!isProcessing) handleProcessPayment();
                                     }
                                   }}
                                   placeholder={t("payment.tenderedPlaceholder")}
@@ -1590,7 +1607,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-5 mt-4">
+          <div data-enter-scope className="space-y-5 mt-4">
             <div className="space-y-1">
               <Label className="text-gray-500 text-xs font-semibold uppercase tracking-wider">{t("feedback.sender", "Sender")}</Label>
               <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 rounded-xl border border-gray-100 text-sm font-medium text-gray-700">
@@ -1662,6 +1679,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
             </Button>
             <Button
               type="button"
+              data-enter-submit
               onClick={handleSendFeedback}
               className="flex-1 h-12 rounded-xl"
               disabled={feedbackSubmitting || feedbackComment.trim().length < 8}
@@ -1675,14 +1693,14 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   );
 };
 
-const helpHtml = (t: TFunction, key: string) => (
-  <div className="space-y-2" dangerouslySetInnerHTML={{ __html: t(key) }} />
-);
-
 const getPaymentHelpSections = (t: TFunction): HelpSection[] => [
-  { id: "login", title: t("payment.help.login.title"), content: helpHtml(t, "payment.help.login.body") },
-  { id: "process-payment", title: t("payment.help.process.title"), content: helpHtml(t, "payment.help.process.body") },
-  { id: "add-items", title: t("payment.help.addItems.title"), content: helpHtml(t, "payment.help.addItems.body") },
-  { id: "paid-orders", title: t("payment.help.paid.title"), content: helpHtml(t, "payment.help.paid.body") },
-  { id: "display-settings", title: t("payment.help.display.title"), content: helpHtml(t, "payment.help.display.body") },
+  createHelpSection(t, "payment-access", "guide.payment.access"),
+  createHelpSection(t, "payment-queue", "guide.payment.queue"),
+  createHelpSection(t, "payment-process", "guide.payment.process"),
+  createHelpSection(t, "payment-split", "guide.payment.split"),
+  createHelpSection(t, "payment-add-item", "guide.payment.addItem"),
+  createHelpSection(t, "payment-paid-orders", "guide.payment.paidOrders"),
+  createHelpSection(t, "payment-availability", "guide.payment.availability"),
+  createHelpSection(t, "payment-printers", "guide.payment.printers"),
+  createHelpSection(t, "payment-display", "guide.payment.display"),
 ];

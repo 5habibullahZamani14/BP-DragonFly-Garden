@@ -462,6 +462,7 @@ const initializeDatabase = async () => {
       shift_end TEXT,
       employment_type TEXT,
       contact_info TEXT,
+      payment_counter_pin_hash TEXT,
       hire_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       is_archived INTEGER NOT NULL DEFAULT 0
     )
@@ -577,6 +578,15 @@ const initializeDatabase = async () => {
   await ensureColumn("menu_items", "repo_image_id", "INTEGER");
    await ensureColumn("menu_items", "type", "TEXT NOT NULL DEFAULT 'food'");
    await ensureColumn("menu_items", "is_dynamic_price", "INTEGER NOT NULL DEFAULT 0");
+   await ensureColumn("employees", "payment_counter_pin_hash", "TEXT");
+   await run(`
+     CREATE TABLE IF NOT EXISTS employee_login_attempts (
+       employee_id TEXT PRIMARY KEY NOT NULL,
+       failed_attempts INTEGER NOT NULL DEFAULT 0,
+       locked_until INTEGER,
+       updated_at INTEGER NOT NULL
+     )
+   `);
    await run(`
     CREATE TABLE IF NOT EXISTS image_repository_sections (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

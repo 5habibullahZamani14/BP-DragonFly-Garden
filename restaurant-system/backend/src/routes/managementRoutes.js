@@ -138,7 +138,9 @@ const authLimiter = rateLimit({
 const employeeLoginLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 20,
-  message: "Too many employee login attempts from this IP. Please try again after 5 minutes."
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: "Too many employee login attempts from this IP. Please wait before trying again."
 });
 
 const verifyToken = (req, res, next) => {

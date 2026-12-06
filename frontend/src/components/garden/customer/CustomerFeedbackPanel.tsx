@@ -269,7 +269,7 @@ export const CustomerFeedbackPanel = ({ qrCode, tableId, orders, notify, onSucce
         </section>
 
         {/* Form */}
-        <section className="rounded-[24px] border border-border/60 bg-card/90 p-4 space-y-4 shadow-[var(--shadow-soft)]">
+        <section data-enter-scope className="rounded-[24px] border border-border/60 bg-card/90 p-4 space-y-4 shadow-[var(--shadow-soft)]">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="fb-name" className="flex items-center gap-1 text-xs">
@@ -378,6 +378,7 @@ export const CustomerFeedbackPanel = ({ qrCode, tableId, orders, notify, onSucce
 
           <button
             type="button"
+            data-enter-submit
             disabled={submitting}
             onClick={handleSubmit}
             className="w-full flex items-center justify-center gap-2 rounded-2xl bg-primary py-3.5 text-sm font-bold text-primary-foreground shadow-[var(--shadow-soft)] disabled:opacity-60"

@@ -425,7 +425,7 @@ function VariationsEditor({ itemId }: { itemId: number }) {
             {renamingGroupId === group.id ? (
               <div className="flex flex-1 gap-2 items-center">
                 <Input autoFocus value={renameValue} onChange={e => setRenameValue(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleRenameGroup(group.id); if (e.key === 'Escape') setRenamingGroupId(null); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleRenameGroup(group.id); } if (e.key === 'Escape') setRenamingGroupId(null); }}
                   className="h-7 text-sm" />
                 <Button size="sm" className="h-7 px-2" onClick={() => handleRenameGroup(group.id)}><Check className="h-3.5 w-3.5" /></Button>
                 <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setRenamingGroupId(null)}><X className="h-3.5 w-3.5" /></Button>
@@ -510,7 +510,7 @@ function VariationsEditor({ itemId }: { itemId: number }) {
               <div className="flex gap-2 mt-2 flex-wrap">
                 <Input autoFocus placeholder={t("m.modifier.optionLabelExample")} value={newOptionLabel}
                   onChange={e => setNewOptionLabel(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleCreateOption(group.id); if (e.key === 'Escape') setAddingOptionGroupId(null); }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCreateOption(group.id); } if (e.key === 'Escape') setAddingOptionGroupId(null); }}
                   className="h-7 text-sm flex-1 min-w-[120px]" />
                 <Input type="number" step="0.01" placeholder={t("m.modifier.priceDeltaPlaceholder")} value={newOptionDelta}
                   onChange={e => setNewOptionDelta(e.target.value)}
@@ -572,7 +572,7 @@ function VariationsEditor({ itemId }: { itemId: number }) {
           <p className="text-xs font-semibold text-muted-foreground">{t("m.modifier.newGroupDescription")}</p>
           <Input autoFocus placeholder={t("m.modifier.groupNameExample")}
             value={newGroupName} onChange={e => setNewGroupName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') handleCreateGlobalGroup(); if (e.key === 'Escape') setShowNewGroupForm(false); }}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleCreateGlobalGroup(); } if (e.key === 'Escape') setShowNewGroupForm(false); }}
             className="h-8" />
           <div className="flex flex-wrap gap-4">
             <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
@@ -658,7 +658,7 @@ function SortableCategoryRow({
           {isRenaming ? (
             <div className="flex gap-2 items-center py-1">
               <Input autoFocus value={renameValue} onChange={e => onRenameChange(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") onRenameConfirm(cat.id); if (e.key === "Escape") onRenameCancel(); }}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onRenameConfirm(cat.id); } if (e.key === "Escape") onRenameCancel(); }}
                 className="h-7 text-sm max-w-[200px]" />
               <Button size="sm" className="h-7 px-3" onClick={() => onRenameConfirm(cat.id)}><Check className="h-3.5 w-3.5" /></Button>
               <Button size="sm" variant="ghost" className="h-7 px-2" onClick={onRenameCancel}>{t("m.cancel")}</Button>
@@ -1472,7 +1472,7 @@ export function MenuTab() {
           <div className="px-6 py-4 border-b bg-accent/5 flex gap-3 items-center">
             <Input autoFocus placeholder={t("m.category.newSectionName")} value={newSectionName}
               onChange={e => setNewSectionName(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") handleCreateSection(); if (e.key === "Escape") setAddingSection(false); }}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); handleCreateSection(); } if (e.key === "Escape") setAddingSection(false); }}
               className="max-w-xs" />
             <Button size="sm" onClick={handleCreateSection} disabled={!newSectionName.trim()}>{t("m.create")}</Button>
             <Button size="sm" variant="ghost" onClick={() => { setAddingSection(false); setNewSectionName(""); }}>{t("m.cancel")}</Button>

@@ -39,7 +39,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LogOut, Settings, Users, PackageOpen, FileText, Grid3X3, ArrowLeft, Loader2, Mail, DollarSign, Utensils, MessageSquare, Image as ImageIcon, Power, Home, RefreshCw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { HelpModal, HelpSection } from "./HelpModal";
+import { createHelpSection, HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
 import { managerAuth, logoutManager, getManagerSession, sendPasswordResetEmail, fetchInventory, checkSystemVersion, requestSystemShutdown, requestSystemRestart } from "@/lib/api";
 import type { InventoryItem } from "@/lib/api";
@@ -595,67 +595,75 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
               <CardDescription className="text-center">{t("manager.authOnly")}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {!showForgot ? (
-                <>
-                  <div>
-                    <Label htmlFor="login-id">{t("manager.id")}</Label>
-                    <Input
-                      id="login-id"
-                      value={loginId}
-                      onChange={(e) => { setLoginId(e.target.value); setLoginError(""); }}
-                      placeholder={t("manager.loginPlaceholderId")}
-                      onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="login-password">{t("manager.password")}</Label>
-                    <Input
-                      id="login-password"
-                      type="password"
-                      value={loginPassword}
-                      onChange={(e) => { setLoginPassword(e.target.value); setLoginError(""); }}
-                      placeholder={t("manager.loginPlaceholderPassword")}
-                      onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-                    />
-                  </div>
-                  {loginError && <p className="text-sm text-red-600 font-medium">{loginError}</p>}
-                  <button
-                    type="button"
-                    onClick={() => { setShowForgot(true); setLoginError(""); }}
-                    className="text-xs text-green-700 hover:underline"
-                  >
-                    {t("manager.forgot")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm text-gray-600">{t("manager.enterEmail")}</p>
-                  <div className="flex gap-2">
-                    <Input
-                      type="email"
-                      value={forgotEmail}
-                      onChange={(e) => setForgotEmail(e.target.value)}
-                      placeholder={t("manager.enterEmail")}
-                      className="flex-1"
-                    />
-                    <Button onClick={handleForgot} disabled={forgotSending} variant="outline" className="shrink-0">
-                      {forgotSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-                    </Button>
-                  </div>
-                  {forgotMsg && <p className="text-sm text-gray-700">{forgotMsg}</p>}
-                  <button
-                    type="button"
-                    onClick={() => { setShowForgot(false); setForgotMsg(""); }}
-                    className="text-xs text-green-700 hover:underline"
-                  >
-                    {t("manager.backLogin")}
-                  </button>
-                </>
-              )}
+              <form
+                id="manager-login-form"
+                className="space-y-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (showForgot) void handleForgot();
+                  else void handleLogin();
+                }}
+              >
+                {!showForgot ? (
+                  <>
+                    <div>
+                      <Label htmlFor="login-id">{t("manager.id")}</Label>
+                      <Input
+                        id="login-id"
+                        value={loginId}
+                        onChange={(e) => { setLoginId(e.target.value); setLoginError(""); }}
+                        placeholder={t("manager.loginPlaceholderId")}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="login-password">{t("manager.password")}</Label>
+                      <Input
+                        id="login-password"
+                        type="password"
+                        value={loginPassword}
+                        onChange={(e) => { setLoginPassword(e.target.value); setLoginError(""); }}
+                        placeholder={t("manager.loginPlaceholderPassword")}
+                      />
+                    </div>
+                    {loginError && <p className="text-sm text-red-600 font-medium">{loginError}</p>}
+                    <button
+                      type="button"
+                      onClick={() => { setShowForgot(true); setLoginError(""); }}
+                      className="text-xs text-green-700 hover:underline"
+                    >
+                      {t("manager.forgot")}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm text-gray-600">{t("manager.enterEmail")}</p>
+                    <div className="flex gap-2">
+                      <Input
+                        type="email"
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        placeholder={t("manager.enterEmail")}
+                        className="flex-1"
+                      />
+                      <Button type="submit" disabled={forgotSending} variant="outline" className="shrink-0">
+                        {forgotSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+                      </Button>
+                    </div>
+                    {forgotMsg && <p className="text-sm text-gray-700">{forgotMsg}</p>}
+                    <button
+                      type="button"
+                      onClick={() => { setShowForgot(false); setForgotMsg(""); }}
+                      className="text-xs text-green-700 hover:underline"
+                    >
+                      {t("manager.backLogin")}
+                    </button>
+                  </>
+                )}
+              </form>
             </CardContent>
             {!showForgot && (
               <CardFooter>
-                <Button onClick={handleLogin} disabled={loginLoading} className="w-full text-lg h-12 bg-green-700 hover:bg-green-800">
+                <Button type="submit" form="manager-login-form" disabled={loginLoading} className="w-full text-lg h-12 bg-green-700 hover:bg-green-800">
                   {loginLoading ? <><Loader2 className="h-5 w-5 animate-spin mr-2" /> {t("manager.verifying")}</> : t("manager.accessDash")}
                 </Button>
               </CardFooter>
@@ -1047,16 +1055,18 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
   );
 };
 
-const managerHelpHtml = (t: TFunction, key: string) => (
-  <div className="space-y-2" dangerouslySetInnerHTML={{ __html: t(key) }} />
-);
-
 const getManagerHelpSections = (t: TFunction): HelpSection[] => [
-  { id: "access", title: t("manager.help.access.title"), content: managerHelpHtml(t, "manager.help.access.body") },
-  { id: "overview", title: t("manager.help.overview.title"), content: managerHelpHtml(t, "manager.help.overview.body") },
-  { id: "add-table", title: t("manager.help.tables.title"), content: managerHelpHtml(t, "manager.help.tables.body") },
-  { id: "manage-employees", title: t("manager.help.employees.title"), content: managerHelpHtml(t, "manager.help.employees.body") },
-  { id: "working-hours", title: t("manager.help.hours.title"), content: managerHelpHtml(t, "manager.help.hours.body") },
-  { id: "inventory-recipes", title: t("manager.help.inventory.title"), content: managerHelpHtml(t, "manager.help.inventory.body") },
-  { id: "display-settings", title: t("manager.help.display.title"), content: managerHelpHtml(t, "manager.help.display.body") },
+  createHelpSection(t, "manager-access", "guide.manager.access"),
+  createHelpSection(t, "manager-dashboard", "guide.manager.dashboard"),
+  createHelpSection(t, "manager-tables", "guide.manager.tables"),
+  createHelpSection(t, "manager-menu", "guide.manager.menu"),
+  createHelpSection(t, "manager-recommendations", "guide.manager.recommendations"),
+  createHelpSection(t, "manager-employees", "guide.manager.employees"),
+  createHelpSection(t, "manager-inventory", "guide.manager.inventory"),
+  createHelpSection(t, "manager-finance", "guide.manager.finance"),
+  createHelpSection(t, "manager-feedback", "guide.manager.feedback"),
+  createHelpSection(t, "manager-activity", "guide.manager.activity"),
+  createHelpSection(t, "manager-settings", "guide.manager.settings"),
+  createHelpSection(t, "manager-printers", "guide.manager.printers"),
+  createHelpSection(t, "manager-backups", "guide.manager.backups"),
 ];

@@ -30,7 +30,9 @@ describe("popup close buttons", () => {
       </Dialog>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "ui.close" }));
+    const closeButton = screen.getByRole("button", { name: "ui.close" });
+    expect(closeButton).toHaveClass("popup-close-button", "absolute", "right-4", "top-4");
+    fireEvent.click(closeButton);
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -48,7 +50,9 @@ describe("popup close buttons", () => {
       </AlertDialog>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "ui.close" }));
+    const closeButton = screen.getByRole("button", { name: "ui.close" });
+    expect(closeButton).toHaveClass("popup-close-button", "absolute", "right-4", "top-4");
+    fireEvent.click(closeButton);
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

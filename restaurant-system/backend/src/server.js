@@ -422,6 +422,9 @@ if (fs.existsSync(frontendDistPath)) {
   }));
   app.use(express.static(frontendDistPath));
 }
+app.use("/assets", (req, res) => {
+  res.status(404).type("text/plain").send("Frontend asset not found");
+});
 
 /*
  * SPA fallback route. Any URL that does not match an API path gets served
@@ -429,7 +432,7 @@ if (fs.existsSync(frontendDistPath)) {
  * The regex below excludes API, diagnostics, and explicit health/readiness endpoints.
  * If no frontend build is found, a simple JSON message is returned instead.
  */
-app.get(/^(?!\/(?:menu|orders|tables|payments|management|diagnostics|menu-images|feedback-images|health|ready)\b).*/, (req, res) => {
+app.get(/^(?!\/(?:assets|menu|orders|tables|payments|management|diagnostics|menu-images|feedback-images|health|ready)\b).*/, (req, res) => {
   if (fs.existsSync(frontendDistPath)) {
     res.sendFile(path.join(frontendDistPath, "index.html"));
   } else {

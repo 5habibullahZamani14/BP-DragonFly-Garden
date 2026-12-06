@@ -559,30 +559,7 @@ export const LogsTab = () => {
                 <p className="text-xs font-semibold text-purple-800 leading-relaxed">{categoryAdvice}</p>
               </div>
             )}
-            <ChartCardFooter
-              infoKey="## 📊 Activity by Category
-
-This chart displays the distribution of system events across operational categories, providing insight into which activities dominate your operations.
-
----
-
-### 📋 Categories
-
-- **Order** — Customer orders and related transactions
-- **Inventory** — Stock adjustments and inventory changes  
-- **Employee** — Staff-related activities and updates
-- **System** — Automated system operations
-
----
-
-### 💡 Why This Matters
-
-Understanding activity distribution helps you:
-
-- **Pattern Recognition** — Identify dominant activity types in your operations
-- **Resource Planning** — Allocate resources based on activity volume and frequency
-- **Process Focus** — Target improvement efforts on high-frequency areas for maximum impact"
-            />
+            <ChartCardFooter infoKey="guide.chart.activityCategory" />
           </div>
 
           {/* Activity Over Time Chart */}
@@ -624,29 +601,7 @@ Understanding activity distribution helps you:
                 <p className="text-xs font-semibold text-indigo-800 leading-relaxed">{activityAdvice}</p>
               </div>
             )}
-            <ChartCardFooter
-              infoKey="## 📈 Activity Trends
-
-This chart displays daily system activity volume over the last 7 days, helping you identify patterns in workload and operational intensity.
-
----
-
-### 🔍 Key Insights
-
-- **Peak Days** — Identify the busiest operational periods in your schedule
-- **Trend Analysis** — Spot increasing or decreasing activity patterns over time
-- **Workload Planning** — Make informed staffing and resource decisions
-
----
-
-### 🚀 Practical Applications
-
-Use this data to optimize your operations:
-
-- **Staff Scheduling** — Optimize team deployment during high-activity periods
-- **Resource Allocation** — Ensure adequate resources when they're needed most
-- **Performance Monitoring** — Track operational efficiency and identify improvement opportunities"
-            />
+            <ChartCardFooter infoKey="guide.chart.activityTrend" />
           </div>
         </div>
       )}

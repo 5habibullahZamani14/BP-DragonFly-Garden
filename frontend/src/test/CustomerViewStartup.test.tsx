@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomerView } from "@/components/garden/CustomerView";
 import "@/i18n";
 
@@ -34,6 +34,14 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   vi.clearAllMocks();
+});
+
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
 });
 
 describe("customer ordering startup", () => {
@@ -73,6 +81,41 @@ describe("customer ordering startup", () => {
     }]);
 
     expect(await screen.findByText("Quick-to-load soup")).toBeInTheDocument();
+  });
+
+  it("opens the customer guide from navigation and filters topics by their help content", async () => {
+    mocks.fetchMenu.mockResolvedValue([]);
+    mocks.fetchTable.mockResolvedValue({ id: 9, table_number: "9" });
+    mocks.fetchActiveOrdersForTable.mockResolvedValue([]);
+    mocks.fetchMyFeedback.mockResolvedValue([]);
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"g".repeat(64)}`}
+        tableStorageKey={`table-${"g".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    const helpButton = await screen.findByRole("button", { name: "Help" });
+    for (const tabName of ["Menu", "Orders", "Feedback"]) {
+      fireEvent.click(screen.getByRole("button", { name: tabName }));
+      expect(helpButton).toBeInTheDocument();
+    }
+
+    fireEvent.click(helpButton);
+    expect(await screen.findByRole("heading", { name: "Customer Instruction Guide" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Starting at your table" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Search instructions..." }), {
+      target: { value: "allergies" },
+    });
+
+    expect(screen.getByRole("button", { name: "Customizing items & reviewing your cart" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Starting at your table" })).not.toBeInTheDocument();
   });
 
   it("offers an in-page retry after menu loading fails", async () => {
@@ -219,10 +262,12 @@ describe("customer ordering startup", () => {
       />,
     );
 
-    const itemHeading = (await screen.findAllByRole("heading", { name: "Bulk order dish" }))[0];
-    const itemCard = itemHeading.closest("article");
-    if (!itemCard) throw new Error("Bulk order menu card was not rendered.");
-    fireEvent.click(within(itemCard).getByRole("button", { name: "Add Bulk order dish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
+    const addButton = (await screen.findAllByRole("button", { name: "Add Bulk order dish" }))
+      .find((button) => button.classList.contains("whitespace-nowrap"));
+    if (!addButton) throw new Error("Full menu Add button was not rendered.");
+    expect(addButton).toHaveClass("shrink-0", "whitespace-nowrap");
+    fireEvent.click(addButton);
     fireEvent.click(await screen.findByRole("button", { name: /View Cart/ }));
 
     const quantity = await screen.findByRole("spinbutton", { name: "Quantity for Bulk order dish" });
@@ -345,5 +390,130 @@ describe("customer ordering startup", () => {
       expect(screen.queryByRole("heading", { name: "Recommended" })).not.toBeInTheDocument();
     });
     expect(mocks.fetchPublicSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("sorts the customer menu by item name in ascending and descending order", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    mocks.fetchMenu.mockResolvedValue([
+      {
+        id: 2,
+        name: "Zebra Soup",
+        description: "A test menu item",
+        price: 8,
+        category_id: 1,
+        category_name: "Mains",
+        image_url: null,
+        is_available: true,
+        is_popular: false,
+        is_promo: false,
+        promo_label: null,
+        promo_affects_price: false,
+        promo_discount_percent: null,
+      },
+      {
+        id: 1,
+        name: "Apple Soup",
+        description: "A test menu item",
+        price: 8,
+        category_id: 1,
+        category_name: "Mains",
+        image_url: null,
+        is_available: true,
+        is_popular: false,
+        is_promo: false,
+        promo_label: null,
+        promo_affects_price: false,
+        promo_discount_percent: null,
+      },
+    ]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"g".repeat(64)}`}
+        tableStorageKey={`table-${"g".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    const menuAnchor = document.getElementById("menu-anchor");
+    expect(await screen.findByText("Apple Soup")).toBeInTheDocument();
+    if (!menuAnchor) throw new Error("Customer menu was not rendered.");
+    const itemNames = () =>
+      [...menuAnchor.querySelectorAll("li[role='button']")]
+        .map((item) => item.textContent ?? "")
+        .filter((text) => text.includes("Apple Soup") || text.includes("Zebra Soup"));
+
+    const sortMenu = screen.getByRole("combobox", { name: "Sort menu items" });
+    fireEvent.click(sortMenu);
+    fireEvent.click(await screen.findByRole("option", { name: "Name (A to Z)" }));
+    await waitFor(() => {
+      expect(itemNames().map((text) => text.includes("Apple Soup") ? "Apple Soup" : "Zebra Soup"))
+        .toEqual(["Apple Soup", "Zebra Soup"]);
+    });
+
+    fireEvent.click(sortMenu);
+    fireEvent.click(await screen.findByRole("option", { name: "Name (Z to A)" }));
+    await waitFor(() => {
+      expect(itemNames().map((text) => text.includes("Apple Soup") ? "Apple Soup" : "Zebra Soup"))
+        .toEqual(["Zebra Soup", "Apple Soup"]);
+    });
+  });
+
+  it("sorts customer orders by creation date in either direction", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollTo = vi.fn();
+    mocks.fetchMenu.mockResolvedValue([]);
+    mocks.fetchTable.mockResolvedValue({ id: 9, table_number: "9" });
+    mocks.fetchActiveOrdersForTable.mockResolvedValue([
+      {
+        id: 2,
+        status: "queue",
+        table_number: "9",
+        total_price: 8,
+        created_at: "2026-03-01T10:00:00Z",
+        items: [],
+      },
+      {
+        id: 1,
+        status: "queue",
+        table_number: "9",
+        total_price: 8,
+        created_at: "2026-01-01T10:00:00Z",
+        items: [],
+      },
+    ]);
+    mocks.fetchMyFeedback.mockResolvedValue([]);
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"h".repeat(64)}`}
+        tableStorageKey={`table-${"h".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Orders" }));
+    await screen.findByRole("heading", { name: "#2" });
+    const ticketNumbers = () =>
+      [...document.querySelectorAll("#main-scroll h2")]
+        .map((heading) => heading.textContent?.trim() ?? "")
+        .filter((text) => /^#\d+$/.test(text));
+
+    expect(ticketNumbers()).toEqual(["#2", "#1"]);
+    const sortOrders = screen.getByRole("combobox", { name: "Sort orders by date" });
+    fireEvent.click(sortOrders);
+    fireEvent.click(await screen.findByRole("option", { name: "Oldest first" }));
+    await waitFor(() => expect(ticketNumbers()).toEqual(["#1", "#2"]));
+
+    fireEvent.click(sortOrders);
+    fireEvent.click(await screen.findByRole("option", { name: "Newest first" }));
+    await waitFor(() => expect(ticketNumbers()).toEqual(["#2", "#1"]));
   });
 });

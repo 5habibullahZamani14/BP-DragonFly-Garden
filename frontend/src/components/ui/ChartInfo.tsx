@@ -8,7 +8,7 @@ export const ChartInfo = ({ textKey, className }: { textKey: string; className?:
   const { t } = useTranslation();
 
   // Check if textKey is a translation key or actual text content
-  const content = textKey.startsWith("m.") ? t(textKey) : textKey;
+  const content = textKey.startsWith("m.") || textKey.startsWith("guide.") ? t(textKey) : textKey;
 
   return (
     <details className={cn("group", className)}>

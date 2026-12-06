@@ -23,7 +23,7 @@ import { CardSkeleton } from "@/components/ui/LoadingSkeletons";
 import { TimeInput12Hour } from "@/components/ui/TimeInput12Hour";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSettings, updateSetting, fetchManagerProfile, updateManagerProfile, fetchBackups, fetchCloudBackups, createBackup, restoreBackup, restoreCloudBackup, restoreUploadedBackup, downloadBackup, fetchDataResetOptions, performDataReset, applyDefaultCardSize, fetchPatterns, BackupFile, checkSystemVersion, getSystemUpdateStatus, performSystemUpdate, VersionCheckResult } from "@/lib/api";
-import { CheckCircle2, Eye, EyeOff, Loader2, Database, DownloadCloud, UploadCloud, CloudDownload, AlertCircle, Percent, AlertTriangle, RefreshCw, Printer, Wifi, Cable, Bluetooth, Search, Check, X, FileText, ImagePlus } from "lucide-react";
+import { CheckCircle2, Loader2, Database, DownloadCloud, UploadCloud, CloudDownload, AlertCircle, Percent, AlertTriangle, RefreshCw, Printer, Wifi, Cable, Bluetooth, Search, Check, X, FileText, ImagePlus } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useWebSocket } from "@/lib/useWebSocket";
@@ -540,7 +540,6 @@ export const SettingsTab = ({
   const [profile, setProfile] = useState({ name: "", id: "", email: "", phone: "" });
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileError, setProfileError] = useState("");
@@ -642,8 +641,8 @@ export const SettingsTab = ({
   const [dailySalesGroupingSaving, setDailySalesGroupingSaving] = useState(false);
   const [printingDailyReport, setPrintingDailyReport] = useState(false);
   const [printingTestTicket, setPrintingTestTicket] = useState(false);
-  const [activeAccordion, setActiveAccordion] = useState<string | undefined>(
-    alertRequest ? "printers" : undefined
+  const [activeAccordion, setActiveAccordion] = useState<string>(
+    alertRequest ? "printers" : ""
   );
   const [activePrinterAccordion, setActivePrinterAccordion] = useState<string[]>(
     alertRequest?.section === "printer-job-review" ? ["printer-job-review"] : []
@@ -2689,8 +2688,14 @@ export const SettingsTab = ({
           </div>
         </AccordionTrigger>
         <AccordionContent className="px-4 pt-3 pb-5 sm:px-6 sm:pt-4 sm:pb-6 border-t">
-          <div className="space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <form
+            className="space-y-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveProfile();
+            }}
+          >
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-2">
                 <Label htmlFor="mgr-name">{t("m.fullName")}</Label>
                 <Input id="mgr-name" value={profile.name}
@@ -2723,19 +2728,13 @@ export const SettingsTab = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="new-pw">{t("m.newPassword")}</Label>
-                  <div className="relative">
-                    <Input id="new-pw" type={showPassword ? "text" : "password"}
-                      value={newPassword} onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder={t("m.newPasswordPlaceholder")} className="pr-10" />
-                    <button type="button" onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-foreground/50 hover:text-foreground">
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                  <Input id="new-pw" type="password"
+                    value={newPassword} onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder={t("m.newPasswordPlaceholder")} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="confirm-pw">{t("m.confirmPassword")}</Label>
-                  <Input id="confirm-pw" type={showPassword ? "text" : "password"}
+                  <Input id="confirm-pw" type="password"
                     value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder={t("m.confirmPasswordPlaceholder")} />
                 </div>
@@ -2744,12 +2743,12 @@ export const SettingsTab = ({
 
             {profileError && <p className="text-sm text-destructive font-medium">{profileError}</p>}
 
-            <Button onClick={saveProfile} disabled={profileSaving} className="bg-green-700 hover:bg-green-800 text-white flex gap-2">
+            <Button type="submit" disabled={profileSaving} className="bg-green-700 hover:bg-green-800 text-white flex gap-2">
               {profileSaving ? <><Loader2 className="h-4 w-4 animate-spin" /> {t("m.saving")}</>
                 : profileSaved ? <><CheckCircle2 className="h-4 w-4" /> {t("m.saved")}</>
                 : t("m.saveProfile")}
             </Button>
-          </div>
+          </form>
         </AccordionContent>
       </AccordionItem>
 

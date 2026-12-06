@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { CustomerFeedbackPanel } from "./customer/CustomerFeedbackPanel";
 import { formatTimestampTime12Hour } from "@/lib/timeFormat";
+import { parseDbTimestamp } from "@/lib/parseDbTimestamp";
 import { PetalButton } from "./PetalButton";
 import { DragonflyMark } from "./GardenAtmosphere";
 import { WingedAccent } from "./WingedAccent";
@@ -75,7 +76,10 @@ import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { SettingsModal } from "./SettingsModal";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { classifyStartupFailure, reportCustomerStartup } from "@/lib/startupDiagnostics";
+import { createHelpSection, HelpModal, type HelpSection } from "./HelpModal";
 import {
   CUSTOMER_FEATURED_SECTIONS_SETTING_KEY,
   normalizeCustomerFeaturedSections,
@@ -86,6 +90,26 @@ const formatRM = (v: number) => `RM ${(Number(v) || 0).toFixed(2)}`;
 const CUSTOMER_BOOTSTRAP_TIMEOUT_MS = 10000;
 const CUSTOMER_MAX_ITEM_QUANTITY = 1000;
 const NORMAL_MAX_ITEM_QUANTITY = 99;
+type MenuSort = "default" | "name-asc" | "name-desc";
+type OrderDateSort = "newest" | "oldest";
+
+const sortOrdersByCreationDate = (list: Order[], direction: OrderDateSort): Order[] =>
+  [...list].sort((a, b) => {
+    const aTime = parseDbTimestamp(a.created_at)?.getTime();
+    const bTime = parseDbTimestamp(b.created_at)?.getTime();
+    if (aTime === undefined) return bTime === undefined ? 0 : 1;
+    if (bTime === undefined) return -1;
+    return direction === "oldest" ? aTime - bTime : bTime - aTime;
+  });
+
+const sortMenuItems = (list: MenuItem[], direction: MenuSort, locale: string): MenuItem[] => {
+  if (direction === "default") return list;
+  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  return [...list].sort((a, b) => {
+    const result = collator.compare(a.name, b.name);
+    return direction === "name-asc" ? result : -result;
+  });
+};
 
 const getApiErrorCode = (error: unknown) => {
   if (!error || typeof error !== "object" || !("body" in error)) return null;
@@ -190,6 +214,8 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const [patterns, setPatterns] = useState<Pattern[]>([]);
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
+  const [menuSort, setMenuSort] = useState<MenuSort>("default");
+  const [orderDateSort, setOrderDateSort] = useState<OrderDateSort>("newest");
   const [cart, setCart] = useState<CartLine[]>(() => {
     try { return JSON.parse(sessionStorage.getItem(`dfg_cart_${customerStorageKey}`) || '[]'); }
     catch { return []; }
@@ -720,8 +746,14 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       const q = query.toLowerCase();
       list = list.filter((i) => i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q));
     }
-    return list;
-  }, [menu, category, query]);
+    return sortMenuItems(list, menuSort, i18n.language);
+  }, [menu, category, query, menuSort, i18n.language]);
+  const sortedOrders = useMemo(() => sortOrdersByCreationDate(orders, orderDateSort), [orders, orderDateSort]);
+  const sortedArchivedOrders = useMemo(
+    () => sortOrdersByCreationDate(archivedOrders, orderDateSort),
+    [archivedOrders, orderDateSort],
+  );
+  const sortedHistory = useMemo(() => sortOrdersByCreationDate(history, orderDateSort), [history, orderDateSort]);
   const soldOutMenuItemIds = useMemo(
     () => new Set(menu.filter((menuItem) => menuItem.is_sold_out).map((menuItem) => menuItem.id)),
     [menu],
@@ -1028,10 +1060,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    return menu.filter(
-      (i) => i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q),
+    return sortMenuItems(
+      menu.filter((i) => i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q)),
+      menuSort,
+      i18n.language,
     );
-  }, [menu, query]);
+  }, [menu, query, menuSort, i18n.language]);
   const showSearch = query.trim().length > 0;
 
   // Order tracking has been disabled as per business requirements.
@@ -1097,6 +1131,12 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             </span>
             <span className="w-full min-w-0 px-0.5 text-center leading-snug break-words hyphens-auto">{t("customer.callStaff")}</span>
           </button>
+          <HelpModal
+            title={t("customer.helpTitle", "Customer")}
+            sections={getCustomerHelpSections(t)}
+            triggerLabel={t("ui.helpShort", "Help")}
+            triggerClassName="h-auto w-full flex-col gap-1 rounded-xl px-1 py-2 text-[0.55rem] text-foreground/60 shadow-none sm:py-2.5 sm:text-[0.6rem]"
+          />
         </nav>
 
         <div className="mt-3 flex flex-col gap-1 animate-fade-in sm:mt-4 sm:gap-1.5 md:mt-5">
@@ -1664,12 +1704,24 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
       {/* ============ FULL MENU ============ */}
       <div id="menu-anchor" className="scroll-mt-40 px-3 sm:px-5">
-        <div className="mb-3 flex items-end justify-between">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
           <div>
             <span className="eyebrow">{t("customer.farmMenu")}</span>
             <h2 className="mt-1 font-1 text-[1.3rem] sm:text-[1.6rem] font-bold leading-tight">{t("customer.allGoodness")}</h2>
           </div>
-          <span className="text-xs font-medium text-foreground/50">{filtered.length} {t("customer.items")}</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-medium text-foreground/50">{filtered.length} {t("customer.items")}</span>
+            <Select value={menuSort} onValueChange={(value) => setMenuSort(value as MenuSort)}>
+              <SelectTrigger aria-label={t("customer.sortMenu")} className="h-8 w-[150px] px-2 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">{t("customer.sortDefault")}</SelectItem>
+                <SelectItem value="name-asc">{t("customer.sortNameAsc")}</SelectItem>
+                <SelectItem value="name-desc">{t("customer.sortNameDesc")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {/* Sticky category icons removed and relocated to Sidebar */}
@@ -1817,7 +1869,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                                     disabled={isItemSoldOut(item)}
                                     onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
                                     aria-label={`${isItemSoldOut(item) ? t("customer.soldOut") : t("customer.add")} ${item.name}`}
-                                    className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
+                                    className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
                                   >
                                     <Plus className="h-3.5 w-3.5" />
                                     {!isItemSoldOut(item) && t("customer.add")}
@@ -1872,7 +1924,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                                     disabled={isItemSoldOut(item)}
                                     onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
                                     aria-label={`${isItemSoldOut(item) ? t("customer.soldOut") : t("customer.add")} ${item.name}`}
-                                    className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
+                                    className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
                                   >
                                     <Plus className="h-3.5 w-3.5" />
                                     {!isItemSoldOut(item) && t("customer.add")}
@@ -1982,7 +2034,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           disabled={isItemSoldOut(item)}
                           onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
                           aria-label={`${isItemSoldOut(item) ? t("customer.soldOut") : t("customer.add")} ${item.name}`}
-                          className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
+                          className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {!isItemSoldOut(item) && t("customer.add")}
@@ -2037,7 +2089,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                           disabled={isItemSoldOut(item)}
                           onClick={(e) => { e.stopPropagation(); handleAddPress(item); }}
                           aria-label={`${isItemSoldOut(item) ? t("customer.soldOut") : t("customer.add")} ${item.name}`}
-                          className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
+                          className={`transition active:scale-90 ${isItemSoldOut(item) ? "grid h-8 w-8 place-items-center rounded-full bg-muted text-foreground/50" : "inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground shadow-[var(--shadow-soft)] hover:bg-primary-glow"}`}
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {!isItemSoldOut(item) && t("customer.add")}
@@ -2182,6 +2234,20 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             </section>
           )}
 
+          {(orders.length > 0 || archivedOrders.length > 0 || history.length > 0) && (
+            <div className="mx-5 mb-4 flex justify-end">
+              <Select value={orderDateSort} onValueChange={(value) => setOrderDateSort(value as OrderDateSort)}>
+                <SelectTrigger aria-label={t("customer.sortOrders")} className="h-8 w-[150px] px-2 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="newest">{t("customer.sortNewest")}</SelectItem>
+                  <SelectItem value="oldest">{t("customer.sortOldest")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           {/* Active orders */}
           {orders.length === 0 ? (
             <section className="mx-5 mb-8 rounded-[24px] border border-dashed border-border bg-card/60 px-6 py-12 text-center animate-fade-up">
@@ -2205,7 +2271,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 <span className="eyebrow">{t("customer.inProgress")}</span>
                 <span className="text-xs text-foreground/50">{t("customer.ordersActiveCount", { count: orders.length })}</span>
               </div>
-              {orders.map((o) => {
+              {sortedOrders.map((o) => {
                 const RC = "hsl(44,70%,97%)";
                 const timeStr = o.created_at
                   ? formatTimestampTime12Hour(o.created_at)
@@ -2305,7 +2371,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
               </button>
               {showArchived && (
                 <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/60 bg-card/70">
-                  {archivedOrders.map(o => (
+                  {sortedArchivedOrders.map(o => (
                     <li key={`arch-${o.id}`} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
                       <div className="min-w-0">
                         <p className="font-semibold text-foreground/70">{t("customer.ticketLabel", { number: o.daily_ticket_number || o.id })}</p>
@@ -2338,7 +2404,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                 <span className="text-[0.65rem] text-foreground/40">{t("customer.historyPastCount", { count: history.length })}</span>
               </div>
               <ul className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/60 bg-card/70">
-                {history.map((o) => (
+                {sortedHistory.map((o) => (
                   <li key={`hist-${o.id}`} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
                       <Check className="h-3.5 w-3.5 shrink-0 text-leaf" />
@@ -2711,4 +2777,16 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     </div>
   );
 };
+
+const getCustomerHelpSections = (t: TFunction): HelpSection[] => [
+  createHelpSection(t, "customer-start", "guide.customer.start"),
+  createHelpSection(t, "customer-browse", "guide.customer.browse"),
+  createHelpSection(t, "customer-recommendations", "guide.customer.recommendations"),
+  createHelpSection(t, "customer-options", "guide.customer.options"),
+  createHelpSection(t, "customer-order", "guide.customer.order"),
+  createHelpSection(t, "customer-status", "guide.customer.status"),
+  createHelpSection(t, "customer-call-staff", "guide.customer.callStaff"),
+  createHelpSection(t, "customer-feedback", "guide.customer.feedback"),
+  createHelpSection(t, "customer-settings", "guide.customer.settings"),
+];
 

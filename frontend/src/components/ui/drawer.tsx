@@ -45,7 +45,7 @@ const DrawerContent = React.forwardRef<
         <DrawerPrimitive.Close
           type="button"
           aria-label={t("ui.close")}
-          className="absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full border border-border/70 bg-card/95 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="popup-close-button absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full border border-border/70 bg-card/95 text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           <X className="h-5 w-5" />
           <span className="sr-only">{t("ui.close")}</span>

@@ -31,6 +31,11 @@ vi.mock("@/lib/useWebSocket", () => ({
 
 vi.mock("@/components/garden/HelpModal", () => ({
   HelpModal: () => null,
+  createHelpSection: (t: (key: string) => string, id: string, key: string) => ({
+    id,
+    title: t(`${key}.title`),
+    content: t(`${key}.body`),
+  }),
 }));
 
 vi.mock("@/components/garden/SettingsModal", () => ({

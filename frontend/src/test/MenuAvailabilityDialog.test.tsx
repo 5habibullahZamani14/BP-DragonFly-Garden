@@ -75,7 +75,9 @@ describe("MenuAvailabilityDialog", () => {
   it("loads the full menu and updates the manual sold-out status", async () => {
     const notify = renderDialog();
 
-    expect(screen.getByText("Each change is saved automatically—no extra save step needed.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", {
+      name: "Menu availability - Manually mark items available or sold out. Each change is saved automatically.",
+    })).toBeInTheDocument();
     expect(await screen.findByText("Curry")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Set Curry Sold Out" })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByRole("switch", { name: "Set Green tea Available" })).toHaveAttribute("aria-checked", "true");

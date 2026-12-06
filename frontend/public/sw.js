@@ -1,4 +1,4 @@
-const CACHE_NAME = "dragonfly-garden-pwa-v3";
+const CACHE_NAME = "dragonfly-garden-pwa-v4";
 const URLS_TO_CACHE = ["/", "/favicon.ico", "/manifest.webmanifest"];
 
 const isNetworkOnlyRequest = (request) =>

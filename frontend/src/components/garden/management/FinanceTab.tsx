@@ -621,7 +621,7 @@ export const FinanceTab = () => {
               )}
             </div>
             <ChartCardFooter
-              infoKey="m.revenueTimelineInfo"
+              infoKey="guide.chart.revenue"
             />
           </div>
         </div>
@@ -709,7 +709,7 @@ export const FinanceTab = () => {
               )}
             </div>
             <ChartCardFooter
-              infoKey="m.topProfitDriversInfo"
+              infoKey="guide.chart.profitDrivers"
             />
           </div>
         </div>
@@ -787,7 +787,7 @@ export const FinanceTab = () => {
               </div>
             )}
             <ChartCardFooter
-              infoKey="m.feedbackBiInfo"
+              infoKey="guide.chart.feedback"
             />
           </div>
 
@@ -845,7 +845,7 @@ export const FinanceTab = () => {
               </div>
             )}
             <ChartCardFooter
-              infoKey="m.assistanceBiInfo"
+              infoKey="guide.chart.assistance"
             />
           </div>
 
@@ -900,7 +900,7 @@ export const FinanceTab = () => {
               </div>
             </div>
             <ChartCardFooter
-              infoKey="m.popularityBiInfo"
+              infoKey="guide.chart.orderTypes"
             />
           </div>
 
@@ -972,7 +972,7 @@ export const FinanceTab = () => {
               </table>
             </div>
             <ChartCardFooter
-              infoKey="m.restockingBiInfo"
+              infoKey="guide.chart.restock"
             />
           </div>
         </div>

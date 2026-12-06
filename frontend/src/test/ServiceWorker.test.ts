@@ -110,7 +110,7 @@ describe("service worker request caching", () => {
     await result.lifetime;
 
     expect(fetchMock).toHaveBeenCalledWith(request);
-    expect(cacheStorage.open).toHaveBeenCalledWith("dragonfly-garden-pwa-v3");
+    expect(cacheStorage.open).toHaveBeenCalledWith("dragonfly-garden-pwa-v4");
     expect(cache.put).toHaveBeenCalledWith(request, expect.objectContaining({}));
   });
 

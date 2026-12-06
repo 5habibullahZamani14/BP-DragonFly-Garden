@@ -16,7 +16,8 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: (() => {
-    const t = (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key;
+    const t = (key: string, options?: { defaultValue?: string }) =>
+      key === "payment.workingTime" ? "Working time" : options?.defaultValue ?? key;
     return () => ({ t });
   })(),
 }));
@@ -37,7 +38,10 @@ vi.mock("@/lib/useWebSocket", () => ({
   useWebSocket: vi.fn(),
 }));
 
-vi.mock("@/components/garden/HelpModal", () => ({ HelpModal: () => null }));
+vi.mock("@/components/garden/HelpModal", () => ({
+  HelpModal: () => null,
+  createHelpSection: (_t: unknown, id: string) => ({ id, title: id, content: null }),
+}));
 vi.mock("@/components/garden/SettingsModal", () => ({ SettingsModal: () => null }));
 vi.mock("@/components/garden/PosOrderModal", () => ({ PosOrderModal: () => null }));
 vi.mock("@/components/garden/LargeOrderApprovalPanel", () => ({ LargeOrderApprovalPanel: () => null }));
@@ -99,7 +103,8 @@ describe("PaymentCounterView item controls", () => {
   it("adds one to the existing order-item quantity from the plus button", async () => {
     render(<PaymentCounterView qrCode="test-qr" notify={notify} />);
 
-    const increaseButton = await screen.findByRole("button", { name: "Increase Kopi O quantity" });
+    await screen.findByText("2x Kopi O", {}, { timeout: 5000 });
+    const increaseButton = screen.getByRole("button", { name: "Increase Kopi O quantity" });
     fireEvent.click(increaseButton);
 
     await waitFor(() => {
@@ -111,5 +116,24 @@ describe("PaymentCounterView item controls", () => {
         { employee_id: "cashier-1", employee_name: "Cashier" },
       );
     });
+  });
+
+  it("does not show a working-time badge while the employee is signed in", async () => {
+    apiMocks.fetchPublicSettings.mockResolvedValue({
+      work_hours: {
+        open_days: [0, 1, 2, 3, 4, 5, 6],
+        start: "00:00",
+        end: "23:59",
+      },
+    });
+
+    render(<PaymentCounterView qrCode="test-qr" notify={notify} />);
+
+    await screen.findByText("Cashier");
+    await waitFor(() => {
+      expect(apiMocks.fetchPublicSettings).toHaveBeenCalled();
+      expect(screen.queryByText("payment.outsideWorking")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText("Working time")).not.toBeInTheDocument();
   });
 });

@@ -8,8 +8,8 @@
  * Technical features:
  *
  *   1. Automated ID Generation: When a new employee is saved, the backend
- *      automatically generates a unique 4-digit ID. I display this clearly
- *      on the employee cards for quick reference during clock-ins.
+ *      automatically generates a unique employee ID. Payment-counter access
+ *      is separately protected by a manager-provisioned PIN.
  *
  *   2. Real-time Analytics: I used 'recharts' to visualize staff 
  *      distribution. I implemented the useMemo hook to group employees 
@@ -31,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TimeInput12Hour } from "@/components/ui/TimeInput12Hour";
 import { fetchEmployees, createEmployee, updateEmployee } from "@/lib/api";
-import type { EmployeeRecord } from "@/lib/api";
+import type { EmployeePayload, EmployeeRecord } from "@/lib/api";
 import { UserPlus, Briefcase, DollarSign, Clock, Users, Calendar, Phone } from "lucide-react";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import ChartCardFooter from "@/components/ui/ChartCardFooter";
@@ -45,6 +45,21 @@ import { DEPT_LABEL_KEYS, EMP_TYPE_LABEL_KEYS, labelForStoredValue } from "@/lib
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { formatTime12Hour } from "@/lib/timeFormat";
+
+const isPaymentCounterDepartment = (department?: string) =>
+  /payment|cashier|counter/i.test(department || "");
+
+const createEmptyEmployeeForm = () => ({
+  name: "",
+  department: "Waiter",
+  salary: "",
+  bonuses: "",
+  shift_start: "09:00",
+  shift_end: "17:00",
+  employment_type: "Full-Time",
+  contact_info: "",
+  payment_counter_pin: "",
+});
 
 export const EmployeesTab = () => {
   const { t } = useTranslation();
@@ -108,16 +123,8 @@ export const EmployeesTab = () => {
     return { pie, bar };
   };
 
-  const [formData, setFormData] = useState({
-    name: "",
-    department: "Waiter",
-    salary: "",
-    bonuses: "",
-    shift_start: "09:00",
-    shift_end: "17:00",
-    employment_type: "Full-Time",
-    contact_info: ""
-  });
+  const [formData, setFormData] = useState(createEmptyEmployeeForm);
+  const employeeBeingEdited = employees.find((employee) => employee.id === editingId);
 
   useEffect(() => {
     loadEmployees();
@@ -142,10 +149,26 @@ export const EmployeesTab = () => {
   };
 
   const handleSave = async () => {
-    if (!formData.name) return;
+    if (!formData.name.trim()) {
+      toast.error(t("m.employeeNameRequired"));
+      return;
+    }
+
+    const needsPinSetup = isPaymentCounterDepartment(formData.department) &&
+      (!editingId || !employeeBeingEdited?.has_payment_counter_pin);
+    if (needsPinSetup && !formData.payment_counter_pin) {
+      toast.error(t("m.employeePinRequired"));
+      return;
+    }
+    if (formData.payment_counter_pin && !/^\d{6}$/.test(formData.payment_counter_pin)) {
+      toast.error(t("m.employeePinFormat"));
+      return;
+    }
+
     try {
-      const payload = {
+      const payload: EmployeePayload = {
         ...formData,
+        name: formData.name.trim(),
         salary: parseFloat(formData.salary) || 0,
         bonuses: parseFloat(formData.bonuses) || 0,
       };
@@ -157,13 +180,12 @@ export const EmployeesTab = () => {
       }
       setIsAdding(false);
       setEditingId(null);
-      setFormData({
-        name: "", department: "Waiter", salary: "", bonuses: "",
-        shift_start: "09:00", shift_end: "17:00", employment_type: "Full-Time", contact_info: ""
-      });
+      setFormData(createEmptyEmployeeForm());
+      toast.success(t("m.employeeSaved"));
       loadEmployees();
     } catch (e) {
       safeConsoleError("Failed to save employee", e);
+      toast.error(e instanceof Error ? e.message : t("m.employeeSaveFailed"));
     }
   };
 
@@ -176,7 +198,8 @@ export const EmployeesTab = () => {
       shift_start: emp.shift_start || "09:00",
       shift_end: emp.shift_end || "17:00",
       employment_type: emp.employment_type || "Full-Time",
-      contact_info: emp.contact_info || ""
+      contact_info: emp.contact_info || "",
+      payment_counter_pin: "",
     });
     setEditingId(emp.id);
     setIsAdding(true);
@@ -271,7 +294,13 @@ export const EmployeesTab = () => {
                 <select 
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background"
                   value={formData.department} 
-                  onChange={(e) => setFormData({...formData, department: e.target.value})}
+                  onChange={(e) => setFormData((current) => ({
+                    ...current,
+                    department: e.target.value,
+                    payment_counter_pin: isPaymentCounterDepartment(e.target.value)
+                      ? current.payment_counter_pin
+                      : "",
+                  }))}
                 >
                   {Object.entries(DEPT_LABEL_KEYS).filter(([k]) => k !== "Other").map(([value, key]) => (
                     <option key={value} value={value}>{t(key)}</option>
@@ -294,6 +323,32 @@ export const EmployeesTab = () => {
                 <Label>{t("m.contactInfo")}</Label>
                 <Input value={formData.contact_info} onChange={(e) => setFormData({...formData, contact_info: e.target.value})} placeholder="012-3456789" />
               </div>
+              {isPaymentCounterDepartment(formData.department) && (
+                <div className="space-y-2">
+                  <Label htmlFor="employee-payment-counter-pin">
+                    {editingId ? t("m.paymentCounterPinReset") : t("m.paymentCounterPin")}
+                  </Label>
+                  <Input
+                    id="employee-payment-counter-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={formData.payment_counter_pin}
+                    onChange={(event) => setFormData({
+                      ...formData,
+                      payment_counter_pin: event.target.value.replace(/\D/g, "").slice(0, 6),
+                    })}
+                    placeholder={t("m.paymentCounterPinPlaceholder")}
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    {editingId && employeeBeingEdited?.has_payment_counter_pin
+                      ? t("m.paymentCounterPinKeepHelp")
+                      : t("m.paymentCounterPinSetupHelp")}
+                  </p>
+                </div>
+              )}
               <div className="space-y-2">
                 <Label>{t("m.salary")}</Label>
                 <Input type="number" value={formData.salary} onChange={(e) => setFormData({...formData, salary: e.target.value})} placeholder="0.00" />
@@ -335,7 +390,17 @@ export const EmployeesTab = () => {
             </div>
             <div className="flex gap-2 pt-4">
               <Button onClick={handleSave} className="bg-blue-600 hover:bg-blue-700 text-white flex-1">{t("m.saveEmp")}</Button>
-              <Button onClick={() => setIsAdding(false)} variant="outline" className="flex-1">{t("m.cancel")}</Button>
+              <Button
+                onClick={() => {
+                  setIsAdding(false);
+                  setEditingId(null);
+                  setFormData(createEmptyEmployeeForm());
+                }}
+                variant="outline"
+                className="flex-1"
+              >
+                {t("m.cancel")}
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -396,7 +461,7 @@ export const EmployeesTab = () => {
               </div>
             </div>
             <ChartCardFooter
-              infoKey="m.staffDistInfo"
+              infoKey="guide.chart.staffDistribution"
             />
           </div>
 
@@ -446,7 +511,7 @@ export const EmployeesTab = () => {
               </div>
             </div>
             <ChartCardFooter
-              infoKey="m.payrollInfo"
+              infoKey="guide.chart.payroll"
             />
           </div>
         </div>
@@ -488,6 +553,11 @@ export const EmployeesTab = () => {
                               <p className="text-sm font-medium text-gray-500 flex items-center gap-1">
                                 <Briefcase className="h-3.5 w-3.5" /> {labelForStoredValue(t, EMP_TYPE_LABEL_KEYS, emp.employment_type || "")}
                               </p>
+                               {isPaymentCounterDepartment(emp.department) && !emp.has_payment_counter_pin && (
+                                 <p className="mt-1 text-xs font-medium text-amber-800" role="status">
+                                   {t("m.employeePinSetupRequired")}
+                                 </p>
+                               )}
                             </div>
                             <div className="flex gap-2">
                               <Button variant="outline" size="sm" onClick={() => handleEdit(emp)} className="h-7 text-xs px-2">{t("m.edit")}</Button>

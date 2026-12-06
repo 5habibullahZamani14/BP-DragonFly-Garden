@@ -280,6 +280,7 @@ export type EmployeeRecord = {
   contact_info?: string;
   hire_date?: string;
   is_archived?: number;
+  has_payment_counter_pin?: number;
 };
 
 export type EmployeePayload = {
@@ -292,6 +293,7 @@ export type EmployeePayload = {
   employment_type?: string;
   contact_info?: string;
   is_archived?: number;
+  payment_counter_pin?: string;
 };
 
 export type InventoryItem = {
@@ -1189,11 +1191,11 @@ export const updateSetting = async (key: string, value: unknown) =>
 export const fetchEmployees = async (includeArchived = false) =>
   safeFetch<EmployeeRecord[]>(`/management/employees?include_archived=${includeArchived}`);
 
-export const verifyEmployeeCredentials = async (employee_id: string, name: string) =>
+export const verifyEmployeeCredentials = async (employee_id: string, pin: string) =>
   safeFetch<{ success: boolean; employee: { id: string; name: string; department?: string; role?: string } }>("/management/employees/verify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ employee_id, name })
+    body: JSON.stringify({ employee_id, pin })
   });
 export const createEmployee = async (data: EmployeePayload) =>
   safeFetch<EmployeeRecord>("/management/employees", {

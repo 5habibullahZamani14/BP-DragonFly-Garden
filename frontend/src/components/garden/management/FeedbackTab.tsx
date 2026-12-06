@@ -749,14 +749,14 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
                   </div>
                 )}
 
-                <div>
+                <div data-enter-scope>
                   <Label>{t("manager.feedback.yourResponse")}</Label>
                   <Textarea
                     value={responseText}
                     onChange={(e) => setResponseText(e.target.value)}
                     className="mt-1 min-h-[80px]"
                   />
-                  <Button className="mt-2" size="sm" onClick={submitResponse} disabled={responding}>
+                  <Button data-enter-submit className="mt-2" size="sm" onClick={submitResponse} disabled={responding}>
                     <Reply className="h-3.5 w-3.5 mr-1" />
                     {t("manager.feedback.sendResponse")}
                   </Button>

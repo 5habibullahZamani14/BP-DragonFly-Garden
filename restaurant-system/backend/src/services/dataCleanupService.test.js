@@ -50,6 +50,21 @@ test.beforeEach(async () => {
     CREATE TABLE modifier_groups (id INTEGER PRIMARY KEY, name TEXT, is_required INTEGER, is_multi_select INTEGER, created_at TEXT);
     CREATE TABLE modifier_options (id INTEGER PRIMARY KEY, group_id INTEGER, label TEXT, price_delta REAL);
     CREATE TABLE item_modifier_assignments (id INTEGER PRIMARY KEY, modifier_group_id INTEGER, default_option_id INTEGER);
+    CREATE TABLE employees (
+      id INTEGER PRIMARY KEY,
+      employee_id TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      department TEXT,
+      contact_info TEXT,
+      hire_date TEXT,
+      is_archived INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE employee_login_attempts (
+      employee_id TEXT PRIMARY KEY NOT NULL,
+      failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until INTEGER,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE restaurant_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `, (error) => error ? reject(error) : resolve()));
   service = createDataCleanupService({
@@ -153,6 +168,19 @@ test("default payment methods cannot be deleted", async () => {
     (error) => error instanceof DataCleanupError && error.status === 409
   );
   assert.equal((await fetchOne("SELECT COUNT(*) AS count FROM payment_methods")).count, 1);
+});
+
+test("deleting an employee also removes their failed PIN attempts", async () => {
+  await execute("INSERT INTO employees (id, employee_id, name, department) VALUES (1, 'E101', 'Cashier', 'Cashier')");
+  await execute(
+    "INSERT INTO employee_login_attempts (employee_id, failed_attempts, locked_until, updated_at) VALUES ('E101', 5, ?, ?)",
+    [Date.now() + 60_000, Date.now()]
+  );
+
+  await service.deleteRecords({ dataset: "employees", ids: ["1"] });
+
+  assert.equal(await fetchOne("SELECT employee_id FROM employees WHERE id = 1"), undefined);
+  assert.equal(await fetchOne("SELECT employee_id FROM employee_login_attempts WHERE employee_id = 'E101'"), undefined);
 });
 
 test("categories containing menu items cannot be deleted", async () => {

@@ -9,9 +9,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({
+  API_BASE: "",
   fetchDataCleanupDatasets: mocks.fetchDataCleanupDatasets,
   fetchDataCleanupRecords: mocks.fetchDataCleanupRecords,
   deleteDataCleanupRecords: mocks.deleteDataCleanupRecords,
+}));
+
+vi.mock("@/lib/useWebSocket", () => ({
+  useWebSocket: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({

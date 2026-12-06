@@ -23,8 +23,13 @@ to a cart, and place an order. The order is visible to
 staff handling order fulfillment, and they can update its status as it moves from queued to
 preparing to ready.
 
-Payment counter staff sign in with their employee credentials and receive a server-issued session
-cookie before they can view unpaid orders and process payments. The restaurant manager signs in
+Payment counter staff sign in with their employee ID and private six-digit PIN and receive a
+server-issued session cookie before they can view unpaid orders and process payments. Managers
+assign or reset PINs from **Management → Employees**; existing cashier accounts must be provisioned
+once before their next sign-in. PINs are stored as bcrypt hashes and never returned by employee
+management APIs. Five incorrect PIN attempts lock that employee account for 15 minutes, in
+addition to an IP-based login rate limit. Payment-counter sessions last up to 12 hours. The
+restaurant manager signs in
 with their username and password and receives a separate manager session cookie to manage
 employees, inventory, system settings, and logs.
 
