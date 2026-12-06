@@ -37,6 +37,12 @@ export const notifyServerShutdownRequested = (onRecovery?: () => void) => {
   }
 };
 
+export const getRestartRecoveryUrl = (href: string): string => {
+  const url = new URL(href);
+  url.searchParams.set("_restart", "1");
+  return url.toString();
+};
+
 const isHealthyResponse = (value: unknown): value is { status: "ok" } =>
   typeof value === "object" &&
   value !== null &&

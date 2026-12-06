@@ -616,6 +616,8 @@ export const SettingsTab = ({
   const [receiptLayoutError, setReceiptLayoutError] = useState<string | null>(null);
   const [editingTicketPreview, setEditingTicketPreview] = useState(false);
   const [ticketPreviewSaving, setTicketPreviewSaving] = useState(false);
+  const [ticketImageProcessing, setTicketImageProcessing] = useState(false);
+  const [ticketImageStatus, setTicketImageStatus] = useState<{ message: string; isError: boolean } | null>(null);
   const [ticketPreviewHasBeenSaved, setTicketPreviewHasBeenSaved] = useState(false);
   const ticketPreviewValueRef = useRef(ticketPreview);
   const ticketPreviewContentRef = useRef<HTMLPreElement>(null);
@@ -1388,6 +1390,9 @@ export const SettingsTab = ({
   };
 
   const addTicketImage = async (file: File) => {
+    if (ticketImageProcessing || ticketPreviewSaving) return;
+    setTicketImageProcessing(true);
+    setTicketImageStatus(null);
     try {
       const dataUrl = await prepareTicketImage(file);
       const markdown = `![Custom image](${dataUrl})`;
@@ -1403,9 +1408,16 @@ export const SettingsTab = ({
         throw new Error("Custom ticket content exceeds the 120 KB limit.");
       }
       setTicketPreview(nextText);
+      const message = t("m.settings.ticketImageAdded", "Image added to the ticket. Save the preview to keep it.");
+      setTicketImageStatus({ message, isError: false });
+      toast.success(message);
     } catch (error) {
       safeConsoleError("Failed to add a custom ticket image", error);
-      toast.error(getErrorMessage(error, t("m.settings.ticketImageAddFailed")));
+      const message = getErrorMessage(error, t("m.settings.ticketImageAddFailed"));
+      setTicketImageStatus({ message, isError: true });
+      toast.error(message);
+    } finally {
+      setTicketImageProcessing(false);
     }
   };
 
@@ -2415,10 +2427,11 @@ export const SettingsTab = ({
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
                               className="hidden"
-                              onChange={(event) => {
+                              onChange={async (event) => {
+                                const input = event.currentTarget;
                                 const file = event.currentTarget.files?.[0];
-                                if (file) void addTicketImage(file);
-                                event.currentTarget.value = "";
+                                if (file) await addTicketImage(file);
+                                input.value = "";
                               }}
                             />
                             <div className="flex flex-wrap gap-2">
@@ -2427,10 +2440,14 @@ export const SettingsTab = ({
                                 variant="outline"
                                 size="sm"
                                 onClick={() => ticketImageInputRef.current?.click()}
-                                disabled={ticketPreviewSaving}
+                                disabled={ticketPreviewSaving || ticketImageProcessing}
                               >
-                                <ImagePlus className="mr-1 h-4 w-4" />
-                                {t("m.settings.uploadTicketImage")}
+                                {ticketImageProcessing
+                                  ? <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                                  : <ImagePlus className="mr-1 h-4 w-4" />}
+                                {ticketImageProcessing
+                                  ? t("m.settings.preparingTicketImage", "Preparing image...")
+                                  : t("m.settings.uploadTicketImage")}
                               </Button>
                               <Button
                                 variant="outline"
@@ -2439,7 +2456,7 @@ export const SettingsTab = ({
                                   setTicketPreview(savedTicketPreview || DEFAULT_TEST_TICKET);
                                   setEditingTicketPreview(false);
                                 }}
-                                disabled={ticketPreviewSaving}
+                                disabled={ticketPreviewSaving || ticketImageProcessing}
                               >
                                 {t("m.cancel")}
                               </Button>
@@ -2448,6 +2465,7 @@ export const SettingsTab = ({
                                 onClick={() => void saveTicketPreview()}
                                 disabled={
                                   ticketPreviewSaving ||
+                                  ticketImageProcessing ||
                                   !ticketPreview.trim() ||
                                   ticketTextLength(ticketPreview) > 4000 ||
                                   ticketPreview.length > MAX_TICKET_SOURCE_LENGTH ||
@@ -2460,6 +2478,20 @@ export const SettingsTab = ({
                           </>
                         )}
                       </div>
+
+                      {ticketImageProcessing && (
+                        <p role="status" className="mt-2 text-sm text-gray-600">
+                          {t("m.settings.preparingTicketImage", "Preparing image...")}
+                        </p>
+                      )}
+                      {ticketImageStatus && (
+                        <p
+                          role={ticketImageStatus.isError ? "alert" : "status"}
+                          className={`mt-2 text-sm ${ticketImageStatus.isError ? "text-red-600" : "text-green-700"}`}
+                        >
+                          {ticketImageStatus.message}
+                        </p>
+                      )}
 
                       <div className="mt-3 flex w-full justify-center overflow-x-auto border bg-gray-100 p-2">
                         {receiptLayout ? (

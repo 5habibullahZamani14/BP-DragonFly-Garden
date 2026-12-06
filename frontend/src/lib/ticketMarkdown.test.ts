@@ -119,4 +119,19 @@ describe("ticket markdown formatting", () => {
     expect(png[24]).toBe(1);
     expect(png[25]).toBe(0);
   });
+
+  it("encodes larger image buffers while draining the compression stream", async () => {
+    const width = 576;
+    const height = 598;
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    let seed = 1;
+    for (let index = 0; index < width * height; index += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      pixels[index * 4] = seed >>> 24;
+    }
+
+    const dataUrl = await encodeThermalTicketPng(pixels, width, height);
+
+    expect(isTicketImageDataUrl(dataUrl)).toBe(true);
+  }, 3000);
 });

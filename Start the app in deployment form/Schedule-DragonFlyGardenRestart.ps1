@@ -9,13 +9,17 @@ if (-not (Test-Path -LiteralPath $RestartScriptPath -PathType Leaf)) {
     throw "Restart workflow not found: $RestartScriptPath"
 }
 
-$powerShellPath = Join-Path $PSHOME 'powershell.exe'
+$windowsScriptHostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$hiddenRunnerPath = Join-Path $PSScriptRoot 'Run-DragonFlyGardenHidden.vbs'
+if (-not (Test-Path -LiteralPath $hiddenRunnerPath -PathType Leaf)) {
+    throw "Hidden restart launcher not found: $hiddenRunnerPath"
+}
 $readyFile = Join-Path $env:TEMP "$TaskName.ready"
 if (Test-Path -LiteralPath $readyFile -PathType Leaf) {
     Remove-Item -LiteralPath $readyFile -ErrorAction Stop
 }
-$restartArguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -TaskName "{1}" -ReadyFile "{2}"' -f $RestartScriptPath, $TaskName, $readyFile
-$action = New-ScheduledTaskAction -Execute $powerShellPath -Argument $restartArguments
+$restartArguments = '//B //NoLogo "{0}" restart "{1}" "{2}" "{3}"' -f $hiddenRunnerPath, $RestartScriptPath, $TaskName, $readyFile
+$action = New-ScheduledTaskAction -Execute $windowsScriptHostPath -Argument $restartArguments
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddDays(1)
 $principal = New-ScheduledTaskPrincipal `
     -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) `

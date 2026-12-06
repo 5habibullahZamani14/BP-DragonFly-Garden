@@ -48,7 +48,7 @@ import { safeConsoleError } from "@/lib/safeConsole";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Bell, AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { notifyServerShutdownRequested } from "@/lib/useServerConnectionNotice";
+import { getRestartRecoveryUrl, notifyServerShutdownRequested } from "@/lib/useServerConnectionNotice";
 
 interface ManagementViewProps {
   qrCode: string;
@@ -205,9 +205,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
 
   const [notifications, setNotifications] = useState<ManagerNotification[]>([]);
   const [shutdownRequested, setShutdownRequested] = useState(false);
-  const [shutdownConfirmationOpen, setShutdownConfirmationOpen] = useState(false);
+  const [powerOptionsOpen, setPowerOptionsOpen] = useState(false);
   const [shutdownPending, setShutdownPending] = useState(false);
-  const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false);
   const [restartPending, setRestartPending] = useState(false);
   const [settingsUpdateInProgress, setSettingsUpdateInProgress] = useState(false);
   const [inventoryAction, setInventoryAction] = useState<{subTab?: "overview" | "stock" | "recipes", editItemId?: number} | null>(null);
@@ -487,7 +486,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
         throw new Error(result.message || "The server did not accept the shutdown request.");
       }
       setShutdownRequested(true);
-      setShutdownConfirmationOpen(false);
+      setPowerOptionsOpen(false);
       notifyServerShutdownRequested();
     } catch (error: unknown) {
       safeConsoleError("Server shutdown request failed", error);
@@ -506,8 +505,10 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
         throw new Error(result.message || "The server did not accept the restart request.");
       }
       setShutdownRequested(true);
-      setRestartConfirmationOpen(false);
-      notifyServerShutdownRequested(() => window.location.reload());
+      setPowerOptionsOpen(false);
+      notifyServerShutdownRequested(() => {
+        window.location.replace(getRestartRecoveryUrl(window.location.href));
+      });
     } catch (error: unknown) {
       safeConsoleError("Server restart request failed", error);
       const message = error instanceof Error ? error.message : String(error);
@@ -812,32 +813,24 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
               </PopoverContent>
             </Popover>
             <Button
+              type="button"
               variant="outline"
-              size="sm"
-              className="gap-2 rounded-full border-emerald-300 px-4 font-bold tracking-wide text-emerald-800 shadow-sm transition-all hover:bg-emerald-50 hover:shadow-md active:scale-95"
-              title={t("m.settings.restartEveryone")}
-              aria-label={t("m.settings.restartEveryone")}
+              size="icon"
+              className="h-10 w-14 overflow-hidden rounded-full border border-slate-200 bg-white p-1 shadow-sm transition-all hover:shadow-md active:scale-95"
+              title={t("m.settings.serverControl")}
+              aria-label={t("m.settings.serverControl")}
+              aria-haspopup="dialog"
               disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
-              onClick={() => setRestartConfirmationOpen(true)}
+              onClick={() => setPowerOptionsOpen(true)}
             >
-              {restartPending
-                ? <Loader2 className="h-4 w-4 animate-spin" />
-                : <RefreshCw className="h-4 w-4" />}
-              {t("m.settings.restartAction")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              className="gap-2 rounded-full px-4 font-bold tracking-wide shadow-sm transition-all hover:shadow-md active:scale-95"
-              title={t("m.settings.shutdownEveryone")}
-              aria-label={t("m.settings.shutdownEveryone")}
-              disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
-              onClick={() => setShutdownConfirmationOpen(true)}
-            >
-              {shutdownPending
-                ? <Loader2 className="h-4 w-4 animate-spin" />
-                : <Power className="h-4 w-4" />}
-              STOP
+              <span aria-hidden="true" className="flex h-full w-full overflow-hidden rounded-full">
+                <span className="grid flex-1 place-items-center bg-sky-100 text-sky-700">
+                  <RefreshCw className="h-4 w-4" />
+                </span>
+                <span className="grid flex-1 place-items-center bg-rose-100 text-rose-700">
+                  <Power className="h-4 w-4" />
+                </span>
+              </span>
             </Button>
             <HelpModal title={t("manager.helpTitle")} sections={getManagerHelpSections(t)} version={appVersion || "v1.0.0.0 Beta"} />
             <Button variant="outline" size="sm" onClick={handleLogout} className="rounded-full">
@@ -876,103 +869,83 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
         )}
 
         <Dialog
-          open={shutdownConfirmationOpen}
+          open={powerOptionsOpen}
           onOpenChange={(open) => {
-            if (!shutdownPending) setShutdownConfirmationOpen(open);
+            if (!shutdownPending && !restartPending) setPowerOptionsOpen(open);
           }}
         >
-          <DialogContent className="!h-auto !max-h-[90vh] !w-[min(94vw,36rem)] !max-w-none flex flex-col gap-0 overflow-y-auto rounded-2xl border-amber-200 bg-gradient-to-br from-amber-50 via-white to-emerald-50 !p-0 sm:!p-0 shadow-2xl">
+          <DialogContent className="!h-auto !max-h-[90vh] !w-[min(94vw,38rem)] !max-w-none flex flex-col gap-0 overflow-y-auto rounded-2xl border-slate-200 bg-gradient-to-br from-slate-50 via-white to-emerald-50 !p-0 sm:!p-0 shadow-2xl">
             <div className="popup-frame-header p-6 pr-14">
               <DialogHeader className="relative flex-row items-start gap-4 space-y-0 text-left">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-rose-200 bg-white/80 text-rose-600 shadow-sm">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white/80 text-slate-700 shadow-sm">
                   <Power className="h-6 w-6" />
                 </div>
                 <div className="space-y-2">
-                  <DialogTitle className="text-xl font-bold text-slate-900">Stop DragonFly Garden?</DialogTitle>
-                  <DialogDescription className="text-sm leading-6 text-slate-600">
-                    This will stop the server for everyone using the system.
-                  </DialogDescription>
-                </div>
-              </DialogHeader>
-            </div>
-            <div className="p-6">
-              <div className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-white/75 px-4 py-3 shadow-sm">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-                <p className="text-sm leading-6 text-slate-700">
-                  Make sure no orders or payments are in progress. The server will stop accepting requests, disconnect open browser sessions, finish active background work, and close the database. You will need to start it again using its normal startup method.
-                </p>
-              </div>
-            </div>
-            <DialogFooter className="popup-frame-footer sticky bottom-0 mt-auto flex flex-col gap-2 px-6 py-4 sm:flex-row sm:justify-end sm:space-x-0">
-              <Button
-                variant="outline"
-                className="w-full rounded-full border-amber-200 px-5 hover:bg-amber-50 sm:w-auto"
-                onClick={() => setShutdownConfirmationOpen(false)}
-                disabled={shutdownPending}
-              >
-                {t("m.cancel")}
-              </Button>
-              <Button
-                variant="destructive"
-                className="w-full rounded-full bg-rose-600 px-6 shadow-sm transition-all hover:bg-rose-700 hover:shadow-md active:scale-95 sm:w-auto"
-                onClick={() => void handleConfirmShutdown()}
-                disabled={shutdownPending}
-              >
-                {shutdownPending
-                  ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("m.confirm")}</>
-                  : "STOP"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog
-          open={restartConfirmationOpen}
-          onOpenChange={(open) => {
-            if (!restartPending) setRestartConfirmationOpen(open);
-          }}
-        >
-          <DialogContent className="!h-auto !max-h-[90vh] !w-[min(94vw,36rem)] !max-w-none flex flex-col gap-0 overflow-y-auto rounded-2xl border-emerald-200 bg-gradient-to-br from-emerald-50 via-white to-sky-50 !p-0 sm:!p-0 shadow-2xl">
-            <div className="popup-frame-header p-6 pr-14">
-              <DialogHeader className="relative flex-row items-start gap-4 space-y-0 text-left">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-200 bg-white/80 text-emerald-700 shadow-sm">
-                  <RefreshCw className="h-6 w-6" />
-                </div>
-                <div className="space-y-2">
                   <DialogTitle className="text-xl font-bold text-slate-900">
-                    {t("m.settings.restartTitle")}
+                    {t("m.settings.serverControl")}
                   </DialogTitle>
                   <DialogDescription className="text-sm leading-6 text-slate-600">
-                    {t("m.settings.restartBody")}
+                    {t("m.settings.serverControlDialogDescription")}
                   </DialogDescription>
                 </div>
               </DialogHeader>
             </div>
-            <div className="p-6">
-              <div className="flex items-start gap-3 rounded-xl border border-amber-200/80 bg-white/75 px-4 py-3 shadow-sm">
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-                <p className="text-sm leading-6 text-slate-700">
-                  {t("m.settings.restartDescription")}
-                </p>
-              </div>
+            <div className="grid gap-3 p-5 sm:p-6">
+              <button
+                type="button"
+                className="group flex w-full items-start gap-4 rounded-2xl border border-rose-200 bg-white/85 p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-rose-300 hover:bg-rose-50/70 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => void handleConfirmShutdown()}
+                disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
+              >
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-700">
+                  {shutdownPending
+                    ? <Loader2 className="h-5 w-5 animate-spin" />
+                    : <Power className="h-5 w-5" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-bold text-slate-900">
+                    {t("m.settings.shutdownEveryone")}
+                  </span>
+                  <span className="mt-1 block text-sm leading-5 text-slate-600">
+                    {t("m.settings.shutdownDescription")}
+                  </span>
+                  <span className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      Make sure no orders or payments are in progress. The server will stop accepting requests, disconnect browser sessions, and close the database. You will need to start it again using its normal startup method.
+                    </span>
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="group flex w-full items-start gap-4 rounded-2xl border border-emerald-200 bg-white/85 p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-300 hover:bg-emerald-50/70 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => void handleConfirmRestart()}
+                disabled={shutdownRequested || shutdownPending || restartPending || settingsUpdateInProgress}
+              >
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-700">
+                  {restartPending
+                    ? <Loader2 className="h-5 w-5 animate-spin" />
+                    : <RefreshCw className="h-5 w-5" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-bold text-slate-900">
+                    {t("m.settings.restartAction")}
+                  </span>
+                  <span className="mt-1 block text-sm leading-5 text-slate-600">
+                    {t("m.settings.restartDescription")}
+                  </span>
+                </span>
+              </button>
             </div>
-            <DialogFooter className="popup-frame-footer sticky bottom-0 mt-auto flex flex-col gap-2 px-6 py-4 sm:flex-row sm:justify-end sm:space-x-0">
+            <DialogFooter className="popup-frame-footer sticky bottom-0 mt-auto px-6 py-4 sm:justify-end">
               <Button
                 variant="outline"
-                className="w-full rounded-full border-emerald-200 px-5 hover:bg-emerald-50 sm:w-auto"
-                onClick={() => setRestartConfirmationOpen(false)}
-                disabled={restartPending}
+                className="w-full rounded-full border-slate-200 px-5 hover:bg-slate-50 sm:w-auto"
+                onClick={() => setPowerOptionsOpen(false)}
+                disabled={shutdownPending || restartPending}
               >
                 {t("m.cancel")}
-              </Button>
-              <Button
-                className="w-full rounded-full bg-emerald-700 px-6 text-white shadow-sm transition-all hover:bg-emerald-800 hover:shadow-md active:scale-95 sm:w-auto"
-                onClick={() => void handleConfirmRestart()}
-                disabled={restartPending}
-              >
-                {restartPending
-                  ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{t("m.settings.restarting")}</>
-                  : <><RefreshCw className="mr-2 h-4 w-4" />{t("m.settings.restartAction")}</>}
               </Button>
             </DialogFooter>
           </DialogContent>

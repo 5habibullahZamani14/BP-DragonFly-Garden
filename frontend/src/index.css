@@ -853,6 +853,15 @@
     z-index: 0;
   }
   .card-luxe > * { position: relative; z-index: 1; }
+  .sold-out-item-card > .sold-out-stamp {
+    position: absolute;
+    z-index: 30;
+  }
+  .sold-out-stamp img {
+    width: 87.5%;
+    max-width: 12.5rem;
+    object-fit: contain;
+  }
 
   /* Gold text — for prices on dark surfaces */
   .text-gold-shine {

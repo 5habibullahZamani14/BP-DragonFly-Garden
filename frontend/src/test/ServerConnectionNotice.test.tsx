@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerConnectionNotice } from "@/components/ServerConnectionNotice";
-import { notifyServerShutdownRequested, useServerConnectionNotice } from "@/lib/useServerConnectionNotice";
+import { getRestartRecoveryUrl, notifyServerShutdownRequested, useServerConnectionNotice } from "@/lib/useServerConnectionNotice";
 import { useWebSocketConnectionStatus } from "@/lib/useWebSocket";
 
 vi.mock("react-i18next", () => ({
@@ -16,6 +16,14 @@ const Notice = () => <ServerConnectionNotice kind={useServerConnectionNotice()} 
 
 describe("ServerConnectionNotice", () => {
   const fetchMock = vi.fn();
+
+  it("creates a fresh restart navigation while preserving the current app route", () => {
+    const url = new URL(getRestartRecoveryUrl("http://localhost:5000/?view=manager&section=inventory"));
+
+    expect(url.searchParams.get("view")).toBe("manager");
+    expect(url.searchParams.get("section")).toBe("inventory");
+    expect(url.searchParams.get("_restart")).toBe("1");
+  });
 
   beforeEach(() => {
     vi.useFakeTimers();

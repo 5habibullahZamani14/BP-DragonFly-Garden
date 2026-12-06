@@ -101,6 +101,32 @@ function Invoke-NpmCommand {
     }
 }
 
+function Test-DependenciesCurrent {
+    param([Parameter(Mandatory = $true)][string]$PackageDirectory)
+
+    $nodeModulesPath = Join-Path $PackageDirectory 'node_modules'
+    $installedLockPath = Join-Path $nodeModulesPath '.package-lock.json'
+    if (-not (Test-Path -LiteralPath $nodeModulesPath -PathType Container)) {
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath $installedLockPath -PathType Leaf)) {
+        return $false
+    }
+
+    $installedLockTime = (Get-Item -LiteralPath $installedLockPath).LastWriteTimeUtc
+    foreach ($manifestName in @('package.json', 'package-lock.json')) {
+        $manifestPath = Join-Path $PackageDirectory $manifestName
+        if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw "Dependency manifest was not found: $manifestPath"
+        }
+        if ((Get-Item -LiteralPath $manifestPath).LastWriteTimeUtc -gt $installedLockTime) {
+            return $false
+        }
+    }
+
+    return $true
+}
+
 function Test-FrontendBuildCurrent {
     $distIndexPath = Join-Path $frontendPath 'dist\index.html'
     if (-not (Test-Path -LiteralPath $distIndexPath -PathType Leaf)) {
@@ -350,11 +376,11 @@ try {
         return
     }
 
-    if (-not (Test-Path -LiteralPath (Join-Path $backendPath 'node_modules') -PathType Container)) {
-        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $backendPath -Arguments @('ci') -Description 'Installing backend dependencies...'
+    if (-not (Test-DependenciesCurrent -PackageDirectory $backendPath)) {
+        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $backendPath -Arguments @('ci') -Description 'Installing backend dependencies from the current lockfile...'
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $frontendPath 'node_modules') -PathType Container)) {
-        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $frontendPath -Arguments @('ci') -Description 'Installing frontend dependencies...'
+    if (-not (Test-DependenciesCurrent -PackageDirectory $frontendPath)) {
+        Invoke-NpmCommand -NodePath $nodeCommand.Source -NpmCliPath $npmCliPath -WorkingDirectory $frontendPath -Arguments @('ci') -Description 'Installing frontend dependencies from the current lockfile...'
     }
     if (Test-FrontendBuildCurrent) {
         Add-Content -LiteralPath $setupLog -Value "[$(Get-Date -Format o)] Reusing the current production frontend build."

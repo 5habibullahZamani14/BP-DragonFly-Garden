@@ -68,9 +68,10 @@ export const encodeThermalTicketPng = async (
 
   const compression = new CompressionStream("deflate");
   const writer = compression.writable.getWriter();
+  const compressedPromise = new Response(compression.readable).arrayBuffer();
   await writer.write(scanlines);
   await writer.close();
-  const compressed = new Uint8Array(await new Response(compression.readable).arrayBuffer());
+  const compressed = new Uint8Array(await compressedPromise);
 
   const header = new Uint8Array(13);
   writePngUint32(header, 0, width);

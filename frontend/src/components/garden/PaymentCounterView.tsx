@@ -1046,28 +1046,42 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                     <CardContent className="bg-gray-50 pt-4">
                       <ul className="space-y-2 mb-4 text-gray-700">
                         {order.items.map((item, index) => (
-                          <li key={`${item.id || item.item_name}-${index}`} className="flex flex-col border-b border-gray-100 pb-1 last:border-0 last:pb-0">
-                            <div className="flex justify-between items-start">
-                              <span className="font-medium">{item.quantity}x {item.item_name}</span>
-                              <div className="flex items-center gap-1">
-                                <span className="text-sm text-gray-600 font-mono mr-1">RM {((item.price_at_order_time ?? 0) * item.quantity).toFixed(2)}</span>
+                          <li key={`${item.id || item.item_name}-${index}`} className="flex flex-col border-b border-gray-100 pb-2 last:border-0 last:pb-0">
+                            <div className="flex items-start justify-between gap-3">
+                              <span className="min-w-0 flex-1 font-medium leading-6">{item.quantity}x {item.item_name}</span>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <span className="whitespace-nowrap text-sm text-gray-600 font-mono">RM {((item.price_at_order_time ?? 0) * item.quantity).toFixed(2)}</span>
+                                <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 shadow-inner">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-8 w-8 rounded-lg border-slate-200 bg-white p-0 text-slate-600 shadow-sm hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                                    disabled={isProcessing || item.quantity <= 1}
+                                    aria-label={t("payment.decreaseOrderItemLabel", { itemName: item.item_name, defaultValue: `Decrease ${item.item_name} quantity` })}
+                                    title={t("payment.decreaseOrderItem", "Decrease quantity by one")}
+                                    onClick={() => handleUpdateOrderItemQuantity(order.id, item.id, item.quantity - 1)}
+                                  >
+                                    <Minus className="h-4 w-4" />
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-8 w-8 rounded-lg border-emerald-200 bg-emerald-50 p-0 text-emerald-700 shadow-sm hover:border-emerald-300 hover:bg-emerald-100 hover:text-emerald-800"
+                                    disabled={isProcessing}
+                                    aria-label={t("payment.increaseOrderItemLabel", { itemName: item.item_name, defaultValue: `Increase ${item.item_name} quantity` })}
+                                    title={t("payment.increaseOrderItem", "Increase quantity by one")}
+                                    onClick={() => handleUpdateOrderItemQuantity(order.id, item.id, item.quantity + 1)}
+                                  >
+                                    <Plus className="h-4 w-4" />
+                                  </Button>
+                                </div>
                                 <Button
                                   type="button"
-                                  variant="ghost"
+                                  variant="outline"
                                   size="icon"
-                                  className="h-7 w-7"
-                                  disabled={isProcessing || item.quantity <= 1}
-                                  aria-label={t("payment.decreaseOrderItemLabel", { itemName: item.item_name, defaultValue: `Decrease ${item.item_name} quantity` })}
-                                  title={t("payment.decreaseOrderItem", "Decrease quantity by one")}
-                                  onClick={() => handleUpdateOrderItemQuantity(order.id, item.id, item.quantity - 1)}
-                                >
-                                  <Minus className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 text-red-600 hover:text-red-700"
+                                  className="h-9 w-9 rounded-xl border-red-200 bg-red-50 p-0 text-red-600 shadow-sm hover:border-red-300 hover:bg-red-100 hover:text-red-700"
                                   disabled={isProcessing}
                                   aria-label={t("payment.removeOrderItemLabel", { itemName: item.item_name, defaultValue: `Remove ${item.item_name} from order` })}
                                   title={t("payment.removeOrderItem", "Remove this item line")}

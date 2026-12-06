@@ -13,6 +13,7 @@ test("customers receive public data changes and only their own table events", ()
 
   assert.equal(clientShouldReceive(client, { type: "MENU_UPDATE", payload: { id: 12 } }), true);
   assert.equal(clientShouldReceive(client, { type: "SETTINGS_UPDATE", payload: { key: "sst_rate" } }), true);
+  assert.equal(clientShouldReceive(client, { type: "SETTINGS_UPDATE", payload: { key: "customer_featured_sections" } }), true);
   assert.equal(clientShouldReceive(client, { type: "SETTINGS_UPDATE", payload: { key: "printer_password" } }), false);
   assert.equal(clientShouldReceive(client, { type: "TABLE_UPDATE", payload: { id: 7 } }), true);
   assert.equal(clientShouldReceive(client, { type: "NEW_ORDER", payload: { table_id: 7 } }), true);

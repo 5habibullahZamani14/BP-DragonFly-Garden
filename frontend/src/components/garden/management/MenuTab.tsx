@@ -31,8 +31,15 @@ import {
   createGlobalModifierOption, updateGlobalModifierOption, deleteGlobalModifierOption,
   assignModifierToItem, unassignModifierFromItem, setModifierDefault,
   fetchPromotionTemplates, createPromotionTemplate, deletePromotionTemplate, applyPromotionToAll,
+  fetchSettings, updateSetting,
   type MenuItem, type MenuItemPayload, type Category, type Pattern, type RepoSection, type GlobalModifierGroup, type GlobalModifierOption, type PromotionTemplate,
 } from "@/lib/api";
+import {
+  CUSTOMER_FEATURED_SECTIONS_SETTING_KEY,
+  normalizeCustomerFeaturedSections,
+  type CustomerFeaturedSectionKey,
+  type CustomerFeaturedSections,
+} from "@/lib/customerFeaturedSections";
 import {
   Plus, Edit2, Trash2, Tag, Star, Image as ImageIcon,
   RotateCw, FlipHorizontal, ZoomIn, ZoomOut, Layers,
@@ -44,6 +51,169 @@ import "cropperjs/dist/cropper.css";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { PatternRepositoryTab } from "./PatternRepositoryTab";
+
+export function CustomerFeaturedSectionsManager({
+  items,
+  menuLoading,
+  settingsRefreshVersion = 0,
+}: {
+  items: MenuItem[];
+  menuLoading: boolean;
+  settingsRefreshVersion?: number;
+}) {
+  const { t } = useTranslation();
+  const [storedSections, setStoredSections] = useState<unknown>();
+  const [sections, setSections] = useState<CustomerFeaturedSections | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchSettings()
+      .then((settings) => {
+        if (active) setStoredSections(settings[CUSTOMER_FEATURED_SECTIONS_SETTING_KEY]);
+      })
+      .catch((error) => {
+        safeConsoleError("Failed to load customer featured sections", error);
+        toast.error(t("m.customerSections.loadFailed", "Could not load customer page sections."));
+      })
+      .finally(() => {
+        if (active) setSettingsLoaded(true);
+      });
+    return () => { active = false; };
+  }, [t]);
+
+  useEffect(() => {
+    if (!settingsLoaded || menuLoading || sections) return;
+    setSections(normalizeCustomerFeaturedSections(storedSections, items));
+  }, [items, menuLoading, sections, settingsLoaded, storedSections]);
+
+  useEffect(() => {
+    if (settingsRefreshVersion === 0) return;
+    let active = true;
+    fetchSettings()
+      .then((settings) => {
+        if (!active) return;
+        const stored = settings[CUSTOMER_FEATURED_SECTIONS_SETTING_KEY];
+        setStoredSections(stored);
+        if (!menuLoading) setSections(normalizeCustomerFeaturedSections(stored, items));
+      })
+      .catch((error) => {
+        safeConsoleError("Failed to refresh customer featured sections", error);
+        toast.error(t("m.customerSections.loadFailed", "Could not load customer page sections."));
+      });
+    return () => { active = false; };
+  }, [items, menuLoading, settingsRefreshVersion, t]);
+
+  const saveSections = async () => {
+    if (!sections) return;
+    setSaving(true);
+    try {
+      await updateSetting(CUSTOMER_FEATURED_SECTIONS_SETTING_KEY, sections);
+      toast.success(t("m.customerSections.saved", "Customer page sections saved."));
+    } catch (error) {
+      safeConsoleError("Failed to save customer featured sections", error);
+      toast.error(t("m.customerSections.saveFailed", "Could not save customer page sections."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateSection = (key: CustomerFeaturedSectionKey, patch: Partial<CustomerFeaturedSections[CustomerFeaturedSectionKey]>) => {
+    setSections((current) => current ? {
+      ...current,
+      [key]: { ...current[key], ...patch },
+    } : current);
+  };
+
+  const sectionDefinitions: Array<{ key: CustomerFeaturedSectionKey; title: string; description: string }> = [
+    {
+      key: "chef_favorites",
+      title: t("m.customerSections.chefFavorites", "Chef's Favorites"),
+      description: t("m.customerSections.chefFavoritesDesc", "Choose which items appear in the Chef's Favorites section."),
+    },
+    {
+      key: "hot_deals",
+      title: t("m.customerSections.hotDeals", "Today's Offers / Hot Deals"),
+      description: t("m.customerSections.hotDealsDesc", "Choose which items appear in the Hot Deals section."),
+    },
+    {
+      key: "recommended",
+      title: t("m.customerSections.recommended", "Picked For You / Recommended"),
+      description: t("m.customerSections.recommendedDesc", "Choose which items appear in the Recommended section."),
+    },
+  ];
+
+  return (
+    <section className="rounded-xl border bg-card p-5 shadow-sm space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-lg font-semibold">{t("m.customerSections.title", "Customer home sections")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("m.customerSections.description", "Choose the items shown in each customer home section and switch each section on or off. Sold-out items are automatically hidden here but remain in the full menu.")}
+          </p>
+        </div>
+        <Button onClick={() => void saveSections()} disabled={!sections || saving || menuLoading}>
+          {saving ? t("m.saving", "Saving...") : t("m.save", "Save")}
+        </Button>
+      </div>
+
+      {!sections ? (
+        <p className="text-sm text-muted-foreground">{t("m.customerSections.loading", "Loading section settings...")}</p>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-3">
+          {sectionDefinitions.map(({ key, title, description }) => (
+            <Card key={key}>
+              <CardContent className="space-y-3 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold">{title}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+                  </div>
+                  <Switch
+                    checked={sections[key].visible}
+                    onCheckedChange={(visible) => updateSection(key, { visible })}
+                    aria-label={t("m.customerSections.toggleVisibility", "Show {{section}}", { section: title })}
+                  />
+                </div>
+                <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+                  {items.length === 0 ? (
+                    <p className="p-2 text-xs text-muted-foreground">{t("m.customerSections.noItems", "No menu items available.")}</p>
+                  ) : items.map((item) => {
+                    const selected = sections[key].item_ids.includes(item.id);
+                    const unavailable = !item.is_available || item.is_sold_out === true;
+                    return (
+                      <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted/60">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={(event) => {
+                            const itemIds = sections[key].item_ids;
+                            updateSection(key, {
+                              item_ids: event.currentTarget.checked
+                                ? [...itemIds, item.id]
+                                : itemIds.filter((id) => id !== item.id),
+                            });
+                          }}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        {unavailable && (
+                          <span className="shrink-0 text-[0.65rem] font-medium text-destructive">
+                            {t("m.markSoldOut", "Sold out")}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 // ───────────────────────────────────────────────────────────────────────────────
 // VariationsEditor — Global modifier tag library
@@ -674,9 +844,22 @@ export function MenuTab() {
 
   const hasLoadedMenuDataRef = useRef(false);
   const [patternRefreshVersion, setPatternRefreshVersion] = useState(0);
+  const [customerSectionsRefreshVersion, setCustomerSectionsRefreshVersion] = useState(0);
 
   useEffect(() => { loadData(); loadPatterns(); loadRepoSections(); loadPromoTemplates(); }, []);
-  useWebSocket(["MENU_UPDATE", "MENU_ADMIN_UPDATE", "DATA_REFRESH", "CONNECTION_RESTORED"], (event) => {
+  useWebSocket(["MENU_UPDATE", "MENU_ADMIN_UPDATE", "SETTINGS_UPDATE", "DATA_REFRESH", "CONNECTION_RESTORED"], (event) => {
+    if (event.type === "SETTINGS_UPDATE") {
+      const payload = event.payload as { key?: string };
+      if (payload?.key === CUSTOMER_FEATURED_SECTIONS_SETTING_KEY) {
+        setCustomerSectionsRefreshVersion((version) => version + 1);
+      }
+      return;
+    }
+
+    if (event.type === "DATA_REFRESH" || event.type === "CONNECTION_RESTORED") {
+      setCustomerSectionsRefreshVersion((version) => version + 1);
+    }
+
     if (event.type === "MENU_ADMIN_UPDATE") {
       void loadRepoSections();
       void loadPromoTemplates();
@@ -1085,6 +1268,12 @@ export function MenuTab() {
 
   return (
     <div className="space-y-8 animate-fade-up" dir={i18n.dir()}>
+
+      <CustomerFeaturedSectionsManager
+        items={items}
+        menuLoading={loading}
+        settingsRefreshVersion={customerSectionsRefreshVersion}
+      />
 
       {/* ══ REPO REPOSITORY ═══════════════════════════════════════════════════════ */}
       <div className="border rounded-xl bg-card shadow-sm overflow-hidden">

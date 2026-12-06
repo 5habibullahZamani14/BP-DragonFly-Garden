@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CustomerView } from "@/components/garden/CustomerView";
 import "@/i18n";
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   customerArchiveOrder: vi.fn(),
   fetchCustomerArchivedOrders: vi.fn(),
   callStaff: vi.fn(),
+  useWebSocket: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => mocks);
@@ -25,7 +26,7 @@ vi.mock("@/lib/startupDiagnostics", () => ({
   classifyStartupFailure: vi.fn(() => "unknown"),
   reportCustomerStartup: vi.fn(),
 }));
-vi.mock("@/lib/useWebSocket", () => ({ useWebSocket: vi.fn() }));
+vi.mock("@/lib/useWebSocket", () => ({ useWebSocket: mocks.useWebSocket }));
 vi.mock("@/components/garden/SettingsModal", () => ({ SettingsModal: () => null }));
 vi.mock("@/components/garden/GardenAtmosphere", () => ({ DragonflyMark: () => null }));
 
@@ -231,7 +232,7 @@ describe("customer ordering startup", () => {
     expect(quantity).toHaveAttribute("max", "1000");
   });
 
-  it("keeps unavailable items visible with a sold-out mark and prevents adding them", async () => {
+  it("keeps unavailable items in the full menu but excludes them from featured sections", async () => {
     mocks.fetchMenu.mockResolvedValue([{
       id: 4,
       name: "Sold-out soup",
@@ -262,16 +263,87 @@ describe("customer ordering startup", () => {
       />,
     );
 
-    const heading = (await screen.findAllByRole("heading", { name: "Sold-out soup" }))[0];
-    const card = heading.closest("article");
-    if (!card) throw new Error("Sold-out recommendation card was not rendered.");
+    const heading = await screen.findByRole("heading", { name: "Sold-out soup" });
+    const card = heading.closest("li");
+    if (!card) throw new Error("Sold-out full-menu item was not rendered.");
 
-    expect(card).toHaveTextContent("Sold Out");
+    expect(card).toHaveClass("sold-out-item-card");
+    expect(screen.queryByRole("heading", { name: "Recommended" })).not.toBeInTheDocument();
+    const stamp = within(card).getByRole("img", { name: "Sold Out" });
+    expect(stamp).toHaveClass("sold-out-stamp");
+    const stampImage = stamp.querySelector("img");
+    expect(stampImage).toHaveAttribute("src", "/sold-out-stamp.png");
+    expect(stampImage).toHaveClass("w-[87.5%]", "max-w-[12.5rem]");
+    expect(card).not.toHaveTextContent("Sold Out");
     const addButton = within(card).getByRole("button", { name: "Sold Out Sold-out soup" });
     expect(addButton).toBeDisabled();
     fireEvent.click(addButton);
 
     expect(screen.queryByRole("status", { name: "1 in cart" })).not.toBeInTheDocument();
+    expect(mocks.fetchPublicSettings).toHaveBeenCalled();
     expect(mocks.fetchMenu).toHaveBeenCalledWith(true, expect.any(Number));
+  });
+
+  it("refreshes customer featured sections immediately after a settings update event", async () => {
+    mocks.fetchMenu.mockResolvedValue([{
+      id: 42,
+      name: "Live featured soup",
+      description: "A test menu item",
+      price: 12,
+      category_id: 1,
+      category_name: "Mains",
+      image_url: "/featured-soup.jpg",
+      is_available: true,
+      is_popular: false,
+      is_promo: false,
+      promo_label: null,
+      promo_affects_price: false,
+      promo_discount_percent: null,
+      option_groups: [],
+    }]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+    mocks.fetchPublicSettings
+      .mockResolvedValueOnce({
+        customer_featured_sections: {
+          chef_favorites: { visible: false, item_ids: [] },
+          hot_deals: { visible: false, item_ids: [] },
+          recommended: { visible: true, item_ids: [42] },
+        },
+      })
+      .mockResolvedValueOnce({
+        customer_featured_sections: {
+          chef_favorites: { visible: false, item_ids: [] },
+          hot_deals: { visible: false, item_ids: [] },
+          recommended: { visible: false, item_ids: [42] },
+        },
+      });
+
+    render(
+      <CustomerView
+        qrCode={`table-${"e".repeat(64)}`}
+        tableStorageKey={`table-${"e".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Recommended" })).toBeInTheDocument();
+    const settingsUpdateHandler = mocks.useWebSocket.mock.calls[0]?.[1] as
+      | ((event: { type: "SETTINGS_UPDATE"; payload: { key: string } }) => void)
+      | undefined;
+    expect(settingsUpdateHandler).toBeTypeOf("function");
+
+    act(() => {
+      settingsUpdateHandler?.({
+        type: "SETTINGS_UPDATE",
+        payload: { key: "customer_featured_sections" },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Recommended" })).not.toBeInTheDocument();
+    });
+    expect(mocks.fetchPublicSettings).toHaveBeenCalledTimes(2);
   });
 });

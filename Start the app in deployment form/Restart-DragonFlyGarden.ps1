@@ -64,9 +64,14 @@ try {
     }
     Write-RestartLog 'The existing server has stopped. Starting the deployment launcher without opening a browser.'
 
-    $launcherArguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcherPath`" -Role none"
+    $windowsScriptHostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $hiddenRunnerPath = Join-Path $PSScriptRoot 'Run-DragonFlyGardenHidden.vbs'
+    if (-not (Test-Path -LiteralPath $hiddenRunnerPath -PathType Leaf)) {
+        throw "Hidden deployment launcher not found: $hiddenRunnerPath"
+    }
+    $launcherArguments = '//B //NoLogo "{0}" launcher "{1}" - -' -f $hiddenRunnerPath, $launcherPath
     $launcherProcess = Start-Process `
-        -FilePath 'powershell.exe' `
+        -FilePath $windowsScriptHostPath `
         -ArgumentList $launcherArguments `
         -WorkingDirectory $repositoryRoot `
         -WindowStyle Hidden `

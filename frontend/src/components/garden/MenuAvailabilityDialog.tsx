@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Search } from "lucide-react";
+import { CheckCircle2, Loader2, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -121,6 +121,10 @@ export const MenuAvailabilityDialog = ({
             <DialogDescription className="mt-1 leading-relaxed text-slate-600">
               {t("payment.menuAvailabilityDesc")}
             </DialogDescription>
+            <p className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t("payment.availabilityAutoSaveHint")}</span>
+            </p>
           </DialogHeader>
           <div className="mt-4 flex flex-wrap gap-2" aria-live="polite">
             <Badge variant="secondary">{menuItems.length - soldOutCount} {t("m.available")}</Badge>

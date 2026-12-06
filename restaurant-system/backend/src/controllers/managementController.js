@@ -489,8 +489,8 @@ const getSettings = async (req, res, next) => {
 const getPublicSettings = async (req, res, next) => {
   try {
     const settings = await all(
-      "SELECT key, value FROM restaurant_settings WHERE key IN (?, ?, ?, ?, ?)",
-      ["work_hours", "sst_enabled", "sst_rate", "service_charge_enabled", "service_charge_rate"]
+      "SELECT key, value FROM restaurant_settings WHERE key IN (?, ?, ?, ?, ?, ?)",
+      ["work_hours", "sst_enabled", "sst_rate", "service_charge_enabled", "service_charge_rate", "customer_featured_sections"]
     );
     const result = {};
     settings.forEach((s) => {

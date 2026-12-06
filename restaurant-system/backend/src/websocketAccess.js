@@ -4,6 +4,7 @@ const PUBLIC_SETTING_KEYS = new Set([
   "sst_rate",
   "service_charge_enabled",
   "service_charge_rate",
+  "customer_featured_sections",
 ]);
 const PUBLIC_DATA_EVENTS = new Set(["MENU_UPDATE"]);
 const CUSTOMER_TABLE_EVENTS = new Set([

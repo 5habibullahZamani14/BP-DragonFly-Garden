@@ -18,6 +18,7 @@ import {
   type DataCleanupRecord,
 } from "@/lib/api";
 import { safeConsoleError } from "@/lib/safeConsole";
+import { useWebSocket } from "@/lib/useWebSocket";
 
 const PAGE_SIZE = 50;
 const MAX_DELETE_COUNT = 10_000;
@@ -62,6 +63,7 @@ export const DataCleanupTab = () => {
   const [confirmationText, setConfirmationText] = useState("");
   const [pasteAttempted, setPasteAttempted] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   const dataset = datasets.find((item) => item.key === datasetKey);
   const selectedCount = allMatchingSelected ? Math.max(0, total - excludedIds.size) : selectedIds.size;
@@ -79,6 +81,38 @@ export const DataCleanupTab = () => {
   const reviewExamples = allMatchingSelected
     ? rows.filter((row) => !excludedIds.has(row.id)).slice(0, 5)
     : [...selectedRecords.values()].slice(0, 5);
+
+  useWebSocket([
+    "NEW_ORDER",
+    "ORDER_STATUS_UPDATE",
+    "ITEM_STATUS_UPDATE",
+    "NEW_PAYMENT",
+    "ORDER_APPROVAL_REQUEST",
+    "ORDER_APPROVAL_RESOLVED",
+    "CALL_WAITER",
+    "CALL_WAITER_ACK",
+    "MENU_UPDATE",
+    "MENU_ADMIN_UPDATE",
+    "TABLE_UPDATE",
+    "EMPLOYEE_UPDATE",
+    "SETTINGS_UPDATE",
+    "INVENTORY_UPDATE",
+    "NEW_FEEDBACK",
+    "FEEDBACK_RESPONSE",
+    "FEEDBACK_UPDATE",
+    "FEEDBACK_ANALYSIS_UPDATE",
+    "LOG_UPDATE",
+    "DAILY_SALES_REPORT_UPDATE",
+    "PRINT_JOB_REVIEW_REQUIRED",
+    "PRINT_JOB_REVIEW_UPDATED",
+    "PRINTER_SETTINGS_UPDATE",
+    "BACKUP_UPDATE",
+    "MANAGER_ISSUE_UPDATED",
+    "DATA_REFRESH",
+    "CONNECTION_RESTORED",
+  ], () => {
+    setRefreshVersion((version) => version + 1);
+  });
 
   useEffect(() => {
     let active = true;
@@ -120,7 +154,7 @@ export const DataCleanupTab = () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [datasetKey, filters, page, t]);
+  }, [datasetKey, filters, page, refreshVersion, t]);
 
   const resetSelection = () => {
     setSelectedIds(new Set());

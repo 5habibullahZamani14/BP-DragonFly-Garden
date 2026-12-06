@@ -1,0 +1,109 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ManagementView } from "@/components/garden/ManagementView";
+
+const apiMocks = vi.hoisted(() => ({
+  getManagerSession: vi.fn(),
+  checkSystemVersion: vi.fn(),
+  fetchInventory: vi.fn(),
+  requestSystemShutdown: vi.fn(),
+  requestSystemRestart: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+vi.mock("@/lib/api", () => ({
+  managerAuth: vi.fn(),
+  logoutManager: vi.fn(),
+  getManagerSession: apiMocks.getManagerSession,
+  sendPasswordResetEmail: vi.fn(),
+  fetchInventory: apiMocks.fetchInventory,
+  checkSystemVersion: apiMocks.checkSystemVersion,
+  requestSystemShutdown: apiMocks.requestSystemShutdown,
+  requestSystemRestart: apiMocks.requestSystemRestart,
+}));
+
+vi.mock("@/lib/useWebSocket", () => ({
+  useWebSocket: vi.fn(),
+}));
+
+vi.mock("@/components/garden/HelpModal", () => ({
+  HelpModal: () => null,
+}));
+
+vi.mock("@/components/garden/SettingsModal", () => ({
+  SettingsModal: () => null,
+}));
+
+const fetchResponse = {
+  ok: true,
+  status: 200,
+  json: async () => ({ success: true, reports: [], jobs: [], issues: [] }),
+};
+
+describe("ManagementView server controls", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    apiMocks.getManagerSession.mockResolvedValue({
+      success: true,
+      id: "manager-test",
+      name: "Test Manager",
+    });
+    apiMocks.checkSystemVersion.mockResolvedValue({ version: "test" });
+    apiMocks.fetchInventory.mockResolvedValue([]);
+    apiMocks.requestSystemShutdown.mockResolvedValue({ success: true });
+    apiMocks.requestSystemRestart.mockResolvedValue({ success: true });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(fetchResponse));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const renderManager = async () => {
+    render(<ManagementView qrCode="" notify={vi.fn()} />);
+    return screen.findByRole("button", { name: "m.settings.serverControl" });
+  };
+
+  it("uses one compact launcher for the stacked stop and restart cards", async () => {
+    const launcher = await renderManager();
+
+    expect(launcher).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.queryByRole("button", { name: "m.settings.restartEveryone" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "m.settings.shutdownEveryone" })).not.toBeInTheDocument();
+
+    fireEvent.click(launcher);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("m.settings.serverControlDialogDescription");
+    expect(dialog).toHaveTextContent("m.settings.shutdownDescription");
+    expect(dialog).toHaveTextContent("m.settings.restartDescription");
+    expect(within(dialog).queryByText("STOP")).not.toBeInTheDocument();
+    expect(within(dialog).getAllByText("m.settings.restartAction")).toHaveLength(1);
+
+    const actionCards = dialog.querySelectorAll("button");
+    expect(actionCards[0]).toHaveTextContent("m.settings.shutdownEveryone");
+    expect(actionCards[1]).toHaveTextContent("m.settings.restartAction");
+  });
+
+  it.each([
+    ["m.settings.shutdownEveryone", apiMocks.requestSystemShutdown],
+    ["m.settings.restartAction", apiMocks.requestSystemRestart],
+  ])("invokes the %s action card directly", async (actionLabel, request) => {
+    const launcher = await renderManager();
+    fireEvent.click(launcher);
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(actionLabel) }));
+
+    await waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+});
