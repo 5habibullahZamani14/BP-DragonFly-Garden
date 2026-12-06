@@ -156,4 +156,37 @@ describe("customer featured section manager", () => {
       });
     });
   });
+
+  it("explains when a section is disabled or has no available selected items", async () => {
+    mocks.fetchSettings.mockResolvedValue({
+      customer_featured_sections: {
+        chef_favorites: { visible: false, item_ids: [1] },
+        hot_deals: { visible: true, item_ids: [3] },
+        recommended: { visible: true, item_ids: [2] },
+      },
+    });
+    const soldOutItem: MenuItem = {
+      ...items[0],
+      id: 3,
+      name: "Sold-out soup",
+      is_sold_out: true,
+    };
+
+    render(
+      <CustomerFeaturedSectionsManager
+        items={[...items, soldOutItem]}
+        menuLoading={false}
+      />,
+    );
+
+    expect(await screen.findByText(
+      "This section is off and will not appear on the customer home page.",
+    )).toBeInTheDocument();
+    expect(screen.getByText(
+      "This section is on, but none of its selected items are available. Sold-out or unavailable items are automatically hidden.",
+    )).toBeInTheDocument();
+    expect(screen.getByText(
+      "This section is on and has available items selected.",
+    )).toBeInTheDocument();
+  });
 });

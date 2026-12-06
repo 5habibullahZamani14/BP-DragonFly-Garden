@@ -37,6 +37,7 @@ import {
 import {
   CUSTOMER_FEATURED_SECTIONS_SETTING_KEY,
   normalizeCustomerFeaturedSections,
+  selectCustomerFeaturedItems,
   type CustomerFeaturedSectionKey,
   type CustomerFeaturedSections,
 } from "@/lib/customerFeaturedSections";
@@ -162,53 +163,66 @@ export function CustomerFeaturedSectionsManager({
         <p className="text-sm text-muted-foreground">{t("m.customerSections.loading", "Loading section settings...")}</p>
       ) : (
         <div className="grid gap-4 lg:grid-cols-3">
-          {sectionDefinitions.map(({ key, title, description }) => (
-            <Card key={key}>
-              <CardContent className="space-y-3 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="font-semibold">{title}</h3>
-                    <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+          {sectionDefinitions.map(({ key, title, description }) => {
+            const visible = sections[key].visible;
+            const availableItemCount = selectCustomerFeaturedItems(items, sections[key]).length;
+            const statusMessage = !visible
+              ? t("m.customerSections.statusHidden", "This section is off and will not appear on the customer home page.")
+              : availableItemCount === 0
+                ? t("m.customerSections.statusEmpty", "This section is on, but none of its selected items are available. Sold-out or unavailable items are automatically hidden.")
+                : t("m.customerSections.statusVisible", "This section is on and has available items selected.");
+
+            return (
+              <Card key={key}>
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold">{title}</h3>
+                      <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+                    </div>
+                    <Switch
+                      checked={sections[key].visible}
+                      onCheckedChange={(visible) => updateSection(key, { visible })}
+                      aria-label={t("m.customerSections.toggleVisibility", "Show {{section}}", { section: title })}
+                    />
                   </div>
-                  <Switch
-                    checked={sections[key].visible}
-                    onCheckedChange={(visible) => updateSection(key, { visible })}
-                    aria-label={t("m.customerSections.toggleVisibility", "Show {{section}}", { section: title })}
-                  />
-                </div>
-                <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
-                  {items.length === 0 ? (
-                    <p className="p-2 text-xs text-muted-foreground">{t("m.customerSections.noItems", "No menu items available.")}</p>
-                  ) : items.map((item) => {
-                    const selected = sections[key].item_ids.includes(item.id);
-                    const unavailable = !item.is_available || item.is_sold_out === true;
-                    return (
-                      <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted/60">
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          onChange={(event) => {
-                            const itemIds = sections[key].item_ids;
-                            updateSection(key, {
-                              item_ids: event.currentTarget.checked
-                                ? [...itemIds, item.id]
-                                : itemIds.filter((id) => id !== item.id),
-                            });
-                          }}
-                        />
-                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                        {unavailable && (
-                          <span className="shrink-0 text-[0.65rem] font-medium text-destructive">
-                            {t("m.markSoldOut", "Sold out")}
-                          </span>
-                        )}
-                      </label>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                  <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+                    {items.length === 0 ? (
+                      <p className="p-2 text-xs text-muted-foreground">{t("m.customerSections.noItems", "No menu items available.")}</p>
+                    ) : items.map((item) => {
+                      const selected = sections[key].item_ids.includes(item.id);
+                      const unavailable = !item.is_available || item.is_sold_out === true;
+                      return (
+                        <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted/60">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={(event) => {
+                              const itemIds = sections[key].item_ids;
+                              updateSection(key, {
+                                item_ids: event.currentTarget.checked
+                                  ? [...itemIds, item.id]
+                                  : itemIds.filter((id) => id !== item.id),
+                              });
+                            }}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                          {unavailable && (
+                            <span className="shrink-0 text-[0.65rem] font-medium text-destructive">
+                              {t("m.markSoldOut", "Sold out")}
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {statusMessage}
+                  </p>
+                </CardContent>
+              </Card>
+            );
+          })}
         </div>
       )}
     </section>
