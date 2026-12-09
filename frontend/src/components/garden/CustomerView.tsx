@@ -1131,12 +1131,14 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             </span>
             <span className="w-full min-w-0 px-0.5 text-center leading-snug break-words hyphens-auto">{t("customer.callStaff")}</span>
           </button>
-          <HelpModal
-            title={t("customer.helpTitle", "Customer")}
-            sections={getCustomerHelpSections(t)}
-            triggerLabel={t("ui.helpShort", "Help")}
-            triggerClassName="h-auto w-full flex-col gap-1 rounded-xl px-1 py-2 text-[0.55rem] text-foreground/60 shadow-none sm:py-2.5 sm:text-[0.6rem]"
-          />
+          {(tab === "orders" || tab === "feedback") && (
+            <HelpModal
+              title={t("customer.helpTitle", "Customer")}
+              sections={getCustomerHelpSections(t)}
+              triggerLabel={t("ui.helpShort", "Help")}
+              triggerClassName="h-auto w-full flex-col gap-1 rounded-xl px-1 py-2 text-[0.55rem] text-foreground/60 shadow-none sm:py-2.5 sm:text-[0.6rem]"
+            />
+          )}
         </nav>
 
         <div className="mt-3 flex flex-col gap-1 animate-fade-in sm:mt-4 sm:gap-1.5 md:mt-5">
@@ -1319,10 +1321,18 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
         <div className={`absolute left-3 sm:left-5 z-40 transition-[top] duration-300 ${headerCollapsed ? "top-2" : "top-4"}`}>
           <SettingsModal />
         </div>
+        <div className={`absolute right-3 sm:right-5 z-40 transition-[top] duration-300 ${headerCollapsed ? "top-2" : "top-4"}`}>
+          <HelpModal
+            title={t("customer.helpTitle", "Customer")}
+            sections={getCustomerHelpSections(t)}
+            triggerLabel={t("ui.helpShort", "Help")}
+            triggerClassName="h-10 w-auto flex-row gap-2 rounded-full px-3 py-2 text-xs text-foreground/70 shadow-sm [&>svg]:h-4 [&>svg]:w-4"
+          />
+        </div>
 
         {/* Expanded crest — logo beside welcome (pl clears settings button) */}
         <div
-          className={`flex items-center justify-start gap-3 overflow-hidden ps-[3.25rem] transition-all duration-300 ${
+          className={`flex items-center justify-start gap-3 overflow-hidden ps-[3.25rem] pe-[6rem] transition-all duration-300 ${
             headerCollapsed
               ? "pointer-events-none max-h-0 opacity-0"
               : "mt-2 max-h-20 opacity-100"
@@ -1350,7 +1360,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
 
         {/* Collapsed mini row — shows while scrolling */}
         <div
-          className={`flex items-center justify-start gap-2 ps-[3.25rem] transition-all duration-300 ${
+          className={`flex items-center justify-start gap-2 ps-[3.25rem] pe-[6rem] transition-all duration-300 ${
             headerCollapsed ? "mt-1 max-h-14 opacity-100" : "max-h-0 overflow-hidden opacity-0"
           }`}
           aria-hidden={!headerCollapsed}

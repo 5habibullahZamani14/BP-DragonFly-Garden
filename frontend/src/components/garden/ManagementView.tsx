@@ -49,6 +49,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Bell, AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getRestartRecoveryUrl, notifyServerShutdownRequested } from "@/lib/useServerConnectionNotice";
+import { isStaleAssetLoadError } from "@/lib/staleAssetErrors";
 
 interface ManagementViewProps {
   qrCode: string;
@@ -543,6 +544,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
     if (!isLoggedIn) return;
 
     const reportClientIssue = (kind: "runtime_error" | "unhandled_rejection", message: string) => {
+      if (isStaleAssetLoadError(message)) return;
+
       void fetch("/management/system-issues/client", {
         method: "POST",
         credentials: "include",

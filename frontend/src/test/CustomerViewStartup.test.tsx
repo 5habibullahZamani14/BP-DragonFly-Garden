@@ -100,10 +100,16 @@ describe("customer ordering startup", () => {
       />,
     );
 
-    const helpButton = await screen.findByRole("button", { name: "Help" });
+    let helpButton = await screen.findByRole("button", { name: "Help" });
+    expect(document.getElementById("customer-sticky-header")).toContainElement(helpButton);
     for (const tabName of ["Menu", "Orders", "Feedback"]) {
       fireEvent.click(screen.getByRole("button", { name: tabName }));
-      expect(helpButton).toBeInTheDocument();
+      helpButton = await screen.findByRole("button", { name: "Help" });
+      if (tabName === "Menu") {
+        expect(document.getElementById("customer-sticky-header")).toContainElement(helpButton);
+      } else {
+        expect(helpButton.closest("nav")).not.toBeNull();
+      }
     }
 
     fireEvent.click(helpButton);
