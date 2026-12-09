@@ -44,6 +44,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Eye, EyeOff, LogOut, SplitSquareHorizontal, Bell, CheckCircle2, Plus, Minus, Trash2, AlertCircle, MessageSquare, Star } from "lucide-react";
 import { calculateBillTotalCents } from "@/lib/billingMath";
+import { formatMYR } from "@/lib/currency";
 import {
   fetchUnpaidOrders,
   fetchPaidOrders,
@@ -1055,7 +1056,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                         </div>
 
                         <Badge variant={order.remaining > 0 ? "destructive" : "secondary"} className="text-sm px-3 py-1">
-                          RM {order.remaining.toFixed(2)}
+                          {formatMYR(order.remaining)}
                         </Badge>
                       </CardTitle>
                     </CardHeader>
@@ -1066,7 +1067,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                             <div className="flex items-start justify-between gap-3">
                               <span className="min-w-0 flex-1 font-medium leading-6">{item.quantity}x {item.item_name}</span>
                               <div className="flex shrink-0 items-center gap-2">
-                                <span className="whitespace-nowrap text-sm text-gray-600 font-mono">RM {((item.price_at_order_time ?? 0) * item.quantity).toFixed(2)}</span>
+                                <span className="whitespace-nowrap text-sm text-gray-600 font-mono">{formatMYR((item.price_at_order_time ?? 0) * item.quantity)}</span>
                                 <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 shadow-inner">
                                   <Button
                                     type="button"
@@ -1123,7 +1124,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                   return (
                                     <ul className="text-xs text-gray-500 list-disc pl-8 mt-0.5">
                                       {opts.map((opt, idx) => {
-                                        const deltaText = opt.delta && opt.delta > 0 ? ` (+RM ${opt.delta.toFixed(2)})` : "";
+                                        const deltaText = opt.delta && opt.delta > 0 ? ` (+${formatMYR(opt.delta)})` : "";
                                         return (
                                           <li key={idx}>
                                             {opt.option}{deltaText}
@@ -1139,21 +1140,21 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                         ))}
                       </ul>
                       <div className="border-t border-gray-200 pt-4 space-y-1 text-sm text-gray-600">
-                        <div className="flex justify-between"><p>{t("customer.subtotal")}:</p><p>RM {order.total_price.toFixed(2)}</p></div>
+                        <div className="flex justify-between"><p>{t("customer.subtotal")}:</p><p>{formatMYR(order.total_price)}</p></div>
                         {(order.service_charge_rate || 0) > 0 && (
-                          <div className="flex justify-between"><p>{t("customer.serviceCharge")} ({order.service_charge_rate * 100}%):</p><p>RM {order.service_charge_amount.toFixed(2)}</p></div>
+                          <div className="flex justify-between"><p>{t("customer.serviceCharge")} ({order.service_charge_rate * 100}%):</p><p>{formatMYR(order.service_charge_amount)}</p></div>
                         )}
                         {(order.vat_rate || 0) > 0 && (
-                          <div className="flex justify-between"><p>{t("customer.sst")} ({order.vat_rate * 100}%):</p><p>RM {order.vat_amount.toFixed(2)}</p></div>
+                          <div className="flex justify-between"><p>{t("customer.sst")} ({order.vat_rate * 100}%):</p><p>{formatMYR(order.vat_amount)}</p></div>
                         )}
                         {order.rounding_amount !== 0 && (
-                          <div className="flex justify-between"><p>{t("payment.rounding", "Rounding")}:</p><p>RM {order.rounding_amount.toFixed(2)}</p></div>
+                          <div className="flex justify-between"><p>{t("payment.rounding", "Rounding")}:</p><p>{formatMYR(order.rounding_amount)}</p></div>
                         )}
                         <div className="flex justify-between font-bold text-gray-900 text-lg mt-2 pt-2 border-t border-gray-200">
-                          <p>{t("customer.total")}:</p><p>RM {order.total_with_vat.toFixed(2)}</p>
+                          <p>{t("customer.total")}:</p><p>{formatMYR(order.total_with_vat)}</p>
                         </div>
                         <div className="flex justify-between text-green-700 font-medium">
-                          <p>{t("payment.paid")}:</p><p>RM {order.total_paid.toFixed(2)}</p>
+                          <p>{t("payment.paid")}:</p><p>{formatMYR(order.total_paid)}</p>
                         </div>
                       </div>
                       
@@ -1181,11 +1182,11 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                             <div className="bg-gray-50 p-4 rounded-lg flex justify-between items-center">
                               <div className="space-y-1">
                                 <p className="text-sm text-gray-500">{t("payment.totalAmount")}</p>
-                                <p className="font-semibold">RM {order.total_with_vat.toFixed(2)}</p>
+                                <p className="font-semibold">{formatMYR(order.total_with_vat)}</p>
                               </div>
                               <div className="text-right space-y-1">
                                 <p className="text-sm text-gray-500">{t("payment.remaining")}</p>
-                                <p className="font-bold text-red-600 text-lg">RM {order.remaining.toFixed(2)}</p>
+                                <p className="font-bold text-red-600 text-lg">{formatMYR(order.remaining)}</p>
                               </div>
                             </div>
 
@@ -1246,7 +1247,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                             <div className="flex-1">
                                               <p className="text-sm font-medium">{item.item_name}</p>
                                               <p className="text-xs text-gray-500">
-                                                RM {(item.price_at_order_time ?? 0).toFixed(2)} {t("customer.priceEach")}
+                                                {formatMYR(item.price_at_order_time ?? 0)} {t("customer.priceEach")}
                                               </p>
                                             </div>
                                           </div>
@@ -1282,7 +1283,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                                 +
                                               </Button>
                                             </div>
-                                            <span className="text-sm font-medium min-w-[60px] text-right">RM {((item.price_at_order_time ?? 0) * selectedQty).toFixed(2)}</span>
+                                            <span className="text-sm font-medium min-w-[60px] text-right">{formatMYR((item.price_at_order_time ?? 0) * selectedQty)}</span>
                                           </div>
                                         </div>
                                       );
@@ -1293,7 +1294,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                               {isSplitMode ? (
                                 <div className="space-y-1 rounded-md border border-blue-200 bg-blue-50 p-3">
                                   <p className="text-sm text-blue-800">{t("payment.splitChargeAmount", "Amount charged for selected items (includes service charge, SST, and 5 sen rounding)")}</p>
-                                  <p className="text-xl font-bold text-blue-950">RM {(splitTotalCents / 100).toFixed(2)}</p>
+                                  <p className="text-xl font-bold text-blue-950">{formatMYR(splitTotalCents / 100)}</p>
                                 </div>
                               ) : (
                               <div className="space-y-2 pt-2 border-t border-gray-200">
@@ -1323,13 +1324,13 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                                       className="h-8 px-3 text-sm"
                                       onClick={() => setPaymentAmount(suggestion.toFixed(2))}
                                     >
-                                      RM {suggestion.toFixed(2)}
+                                      {formatMYR(suggestion)}
                                     </Button>
                                   ))}
                                 </div>
                                 {parseFloat(paymentAmount) > order.remaining && (
                                   <p className="text-sm text-green-600 font-medium mt-1">
-                                    {t("payment.changeDue", { amount: `RM ${(parseFloat(paymentAmount) - order.remaining).toFixed(2)}` })}
+                                    {t("payment.changeDue", { amount: formatMYR(parseFloat(paymentAmount) - order.remaining) })}
                                   </p>
                                 )}
                               </div>
@@ -1435,7 +1436,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                       </CardHeader>
                       <CardContent className="py-0 pb-4">
                         <div className="flex justify-between items-center mb-2">
-                          <p className="font-medium text-gray-900">RM {order.total_with_vat.toFixed(2)}</p>
+                          <p className="font-medium text-gray-900">{formatMYR(order.total_with_vat)}</p>
                           <p className="text-sm text-gray-500">{formatTimestampTime12Hour(order.created_at)}</p>
                         </div>
                         <div className="flex flex-col gap-1 text-xs text-gray-600">
@@ -1491,7 +1492,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
                           <SelectContent>
                               {menuItems.map(item => (
                                   <SelectItem key={item.id} value={item.id.toString()}>
-                                      {item.name} - RM {item.price.toFixed(2)}
+                                      {item.name} - {formatMYR(item.price)}
                                   </SelectItem>
                               ))}
                           </SelectContent>
@@ -1620,7 +1621,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
               <div className="space-y-1">
                 <Label className="text-gray-500 text-xs font-semibold uppercase tracking-wider">{t("feedback.associatedOrder", "Associated Order")}</Label>
                 <div className="px-3 py-2 bg-gray-50 rounded-xl border border-gray-100 text-xs text-gray-600 space-y-1">
-                  <p><strong>{t("customer.total")}:</strong> RM {feedbackOrder.total_with_vat.toFixed(2)} ({feedbackOrder.order_type || "DINE_IN"})</p>
+                  <p><strong>{t("customer.total")}:</strong> {formatMYR(feedbackOrder.total_with_vat)} ({feedbackOrder.order_type || "DINE_IN"})</p>
                   <p><strong>{t("feedback.items", "Items")}:</strong> {feedbackOrder.items.map(i => `${i.quantity}x ${i.item_name}`).join(", ")}</p>
                 </div>
               </div>

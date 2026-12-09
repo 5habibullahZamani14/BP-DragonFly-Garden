@@ -52,6 +52,7 @@ import "cropperjs/dist/cropper.css";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { PatternRepositoryTab } from "./PatternRepositoryTab";
+import { formatMYR } from "@/lib/currency";
 
 export function CustomerFeaturedSectionsManager({
   items,
@@ -504,7 +505,7 @@ function VariationsEditor({ itemId }: { itemId: number }) {
                     </button>
                     <span className="text-sm flex-1 truncate">{opt.label}</span>
                     <span className={`text-xs font-medium shrink-0 ${ opt.price_delta > 0 ? "text-emerald-600" : "text-muted-foreground" }`}>
-                      {opt.price_delta > 0 ? `+RM ${opt.price_delta.toFixed(2)}` : t("m.modifier.free")}
+                      {opt.price_delta > 0 ? `+${formatMYR(opt.price_delta)}` : t("m.modifier.free")}
                     </span>
                     <Button variant="ghost" size="sm" className="h-6 w-6 p-0"
                       onClick={() => { setEditingOptionId(opt.id); setEditOptionLabel(opt.label); setEditOptionDelta(String(opt.price_delta)); }}>
@@ -1622,7 +1623,7 @@ export function MenuTab() {
                       <p className="text-xs text-gray-500 font-medium">{item.category_name}</p>
                     </div>
                     <div className="flex justify-between items-center mt-4">
-                      <span className="font-bold text-gray-900 bg-gray-100 px-2 py-1 rounded-md text-sm">RM {item.price.toFixed(2)}</span>
+                      <span className="font-bold text-gray-900 bg-gray-100 px-2 py-1 rounded-md text-sm">{formatMYR(item.price)}</span>
                       <div className="flex gap-1">
                         <Button variant="ghost" size="sm" className="h-8 w-8 p-0"
                           onClick={() => { setImageSrc(null); setVariationsTab(false); setEditingItem(item); setIsDialogOpen(true); }}>

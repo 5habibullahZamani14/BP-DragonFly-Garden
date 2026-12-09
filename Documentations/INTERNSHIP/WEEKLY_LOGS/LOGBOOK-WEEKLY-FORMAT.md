@@ -222,3 +222,41 @@ Weekday labels are being corrected to match the dates shown.
 ```
 | 13 Nov 2026 | Friday | Product Scope Decision | At the restaurant owner's request, removed DragonBot from the current application. The owner considered it an optional bonus feature that added unnecessary weight and slowed the system; core restaurant workflows remain the priority. The separate feedback-analysis feature remains.
 ```
+
+## Repository-evidence supplement: 14 November — 9 December 2026
+
+This supplement is based on dated commits in the GitHub repository history for this period;
+the returned commit list matched the current checkout. It is not a complete personal work
+diary and does not verify conversations, uncommitted changes, GitHub issues, pull requests,
+deployments, or work on days without a commit. A date marked with no commit evidence means
+only that no commit was found for that date; it does not mean that no work occurred. Commit
+subjects are summarized without claiming unverified testing or deployment outcomes.
+
+| Date | Repository-backed entry |
+|---|---|
+| 14 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 15 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 16 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 17 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 18 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 19 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 20 Nov 2026 | Multiple commits updated the Windows role shortcuts and made shortcut creation double-clickable; refactored startup and graceful shutdown; improved server-connection notifications; corrected setup/recovery documentation; prevented use of the production updater; removed unused feedback images and added a final report document; and added a frontend build secret scan. Commits include `8d47ff0`, `2e0f345`, `6f8b354`, `3c2fd31`, `25c2e2b`, `959e997`, `891701c`, `f26c59b`, and `3a4074f`. |
+| 21 Nov 2026 | Printer-service commits refined thermal receipt formatting and Windows print-job handling; another commit added WebSocket access control and tests for data cleanup and printer services. Commits: `599021b`, `aee8132`, `8c29b4c`. |
+| 22 Nov 2026 | Added a system-update service with validation and rollback, and connected receipt-layout settings with printer services. Commits: `0c0ef04`, `fd20680`. |
+| 23 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 24 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 25 Nov 2026 | Updated receipt margins and font sizing; added a 12-hour time input supporting keyboard and clock selection; refactored daily-sales report scheduling and printing into a receipt service. Commits: `9d0dc55`, `3185d33`, `314f058`. |
+| 26 Nov 2026 | Commits updated receipt layout and printing, added unpaid/paid order navigation to the payment counter, refined dialog and popup styles, refactored the startup scripts and URL parameters, improved general code structure, added manager issue tracking/reporting, and updated backend configuration and security features. Commits: `8a53f3a`, `9eaf10d`, `82859a2`, `0b3d364`, `1b206c1`, `ed81f25`, `0c5bb84`, `165cb28`, `38a4b8d`. |
+| 27 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 28 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 29 Nov 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 30 Nov 2026 | Improved UI consistency and employee-session management; added tests covering customer UI, fonts, popup controls, service-worker registration, database initialization, and update maintenance. Commits: `9fd26b8`, `ca1c81a`. |
+| 1 Dec 2026 | Integrated a Backblaze B2 S3 client and updated dependency configuration; corrected paths in build/install scripts and in shortcut/status-server setup. Commits: `566e7a2`, `b3e63e7`, `ade243a`. |
+| 2 Dec 2026 | Added a cart quantity badge for recommended items in the customer view. Commit: `8654ce1`. |
+| 3 Dec 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 4 Dec 2026 | Added manager password-reset functionality and tests for billing calculations, menu availability, order approval, payment processing, and custom ticket formatting. Commits: `e1a2937`, `adfe932`. |
+| 5 Dec 2026 | Added printer-management settings and restart scheduling, and improved server shutdown handling and recovery notifications. Commits: `7395f89`, `6a23c18`. |
+| 6 Dec 2026 | Implemented employee PIN authentication; added customer featured-section management and tests; improved manager-facing availability/status messages for featured sections. Commits: `acdd365`, `68f8f0f`, `1badd25`. |
+| 7 Dec 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 8 Dec 2026 | No repository commit evidence found in this checkout; activity is unverified. |
+| 9 Dec 2026 | Added stale-asset load-error handling and related tests. Commit: `b1ce3ba`. |

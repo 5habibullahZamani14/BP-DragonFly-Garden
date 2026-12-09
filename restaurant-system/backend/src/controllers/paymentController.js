@@ -73,6 +73,7 @@ const fetchOrderWithPayments = async (orderId) => {
         t.table_number,
         o.status,
         o.total_price,
+        o.billing_adjustment_cents,
         o.vat_rate,
         o.service_charge_rate,
         o.payment_status,
@@ -84,7 +85,8 @@ const fetchOrderWithPayments = async (orderId) => {
         o.customer_phone,
         o.collection_time,
         o.delivery_address,
-        o.daily_ticket_number
+        o.daily_ticket_number,
+        o.parent_order_id
       FROM orders o
       INNER JOIN tables t ON t.id = o.table_id
       WHERE o.id = ?
@@ -139,7 +141,8 @@ const fetchOrderWithPayments = async (orderId) => {
     order.service_charge_rate,
     order.vat_rate,
   );
-  const totalWithVatCents = bill.totalCents;
+  const billingAdjustmentCents = Number(order.billing_adjustment_cents) || 0;
+  const totalWithVatCents = bill.totalCents + billingAdjustmentCents;
   const remainingCents = Math.max(0, totalWithVatCents - totalPaidCents);
 
   return {
@@ -149,7 +152,7 @@ const fetchOrderWithPayments = async (orderId) => {
     total_with_vat: totalWithVatCents / 100,
     service_charge_amount: bill.serviceChargeCents / 100,
     vat_amount: bill.vatCents / 100,
-    rounding_amount: bill.roundingCents / 100,
+    rounding_amount: (bill.roundingCents + billingAdjustmentCents) / 100,
     total_paid: totalPaidCents / 100,
     remaining: remainingCents / 100
   };
@@ -465,13 +468,25 @@ const splitPayment = async (orderId, paymentData) => {
       order.service_charge_rate,
       order.vat_rate,
     );
+    const remainingBillingAdjustmentCents =
+      toCents(order.total_with_vat) - splitBill.totalCents - remainingBill.totalCents;
+    const remainingTotalCents = remainingBill.totalCents + remainingBillingAdjustmentCents;
     const totalPaidCents = toCents(order.total_paid);
-    if (totalPaidCents > remainingBill.totalCents) {
+    if (totalPaidCents > remainingTotalCents) {
       throw createHttpError(409, "The remaining order would be less than the amount already paid. Refund or reallocate the earlier payment before splitting these items.");
     }
 
     // Generate split receipt ticket number
-    const todayMaxRow = await get(`SELECT MAX(daily_ticket_number) as maxTicket FROM orders WHERE date(created_at, 'localtime') = date('now', 'localtime')`);
+    const todayMaxRow = await get(`
+      SELECT MAX(daily_ticket_number) AS maxTicket
+      FROM (
+        SELECT daily_ticket_number FROM orders
+        WHERE date(created_at, 'localtime') = date('now', 'localtime')
+        UNION ALL
+        SELECT daily_ticket_number FROM archived_orders
+        WHERE date(created_at, 'localtime') = date('now', 'localtime')
+      )
+    `);
     const nextTicketNumber = (todayMaxRow && todayMaxRow.maxTicket) ? todayMaxRow.maxTicket + 1 : 1;
 
     // Create child order for split receipt
@@ -542,7 +557,7 @@ const splitPayment = async (orderId, paymentData) => {
     }
 
     const newTotal = remainingSubtotalCents / 100;
-    const newPaymentStatus = totalPaidCents === remainingBill.totalCents
+    const newPaymentStatus = totalPaidCents === remainingTotalCents
       ? "paid"
       : totalPaidCents > 0
         ? "partially_paid"
@@ -550,13 +565,13 @@ const splitPayment = async (orderId, paymentData) => {
 
     if (newPaymentStatus === "paid") {
       await run(
-        `UPDATE orders SET total_price = ?, payment_status = ?, customer_archived_at = CURRENT_TIMESTAMP, kitchen_archived_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        [newTotal, newPaymentStatus, orderId]
+        `UPDATE orders SET total_price = ?, billing_adjustment_cents = ?, payment_status = ?, customer_archived_at = CURRENT_TIMESTAMP, kitchen_archived_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [newTotal, remainingBillingAdjustmentCents, newPaymentStatus, orderId]
       );
     } else {
       await run(
-        `UPDATE orders SET total_price = ?, payment_status = ? WHERE id = ?`,
-        [newTotal, newPaymentStatus, orderId]
+        `UPDATE orders SET total_price = ?, billing_adjustment_cents = ?, payment_status = ? WHERE id = ?`,
+        [newTotal, remainingBillingAdjustmentCents, newPaymentStatus, orderId]
       );
     }
 
@@ -634,7 +649,8 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
       order.vat_rate,
     );
     const totalPaidCents = toCents(order.total_paid);
-    if (totalPaidCents > nextBill.totalCents) {
+    const adjustedNextBillCents = nextBill.totalCents + (Number(order.billing_adjustment_cents) || 0);
+    if (totalPaidCents > adjustedNextBillCents) {
       throw createHttpError(409, "This change would make the order total less than the amount already paid. Refund or reallocate the earlier payment first.");
     }
 
@@ -652,7 +668,7 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
     }
 
     const orderWillBeEmpty = quantity === 0 && order.items.length === 1;
-    const newPaymentStatus = totalPaidCents === nextBill.totalCents
+    const newPaymentStatus = totalPaidCents === adjustedNextBillCents
       ? "paid"
       : totalPaidCents > 0
         ? "partially_paid"
@@ -668,8 +684,8 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
       );
       await run(
         `INSERT INTO archived_orders
-         (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, order_data)
-         VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?)`,
+         (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, parent_order_id, billing_adjustment_cents, order_data)
+         VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?, ?, ?)`,
         [
           orderId,
           order.table_id,
@@ -678,6 +694,8 @@ const updateOrderItemQuantity = async (orderId, orderItemId, quantity, employee)
           order.service_charge_rate,
           order.created_at,
           order.daily_ticket_number,
+          order.parent_order_id || null,
+          order.billing_adjustment_cents || 0,
           JSON.stringify({ ...order, status: "cancelled", payment_status: "cancelled" }),
         ]
       );
@@ -780,8 +798,8 @@ const cancelOrder = async (orderId, employee = {}) => {
     await run(
       `INSERT INTO archived_orders
        (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate,
-        payment_status, created_at, daily_ticket_number, order_data)
-       VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?)`,
+        payment_status, created_at, daily_ticket_number, parent_order_id, billing_adjustment_cents, order_data)
+       VALUES (?, ?, 'cancelled', ?, ?, ?, 'cancelled', ?, ?, ?, ?, ?)`,
       [
         orderId,
         order.table_id,
@@ -790,6 +808,8 @@ const cancelOrder = async (orderId, employee = {}) => {
         order.service_charge_rate,
         order.created_at,
         order.daily_ticket_number,
+        order.parent_order_id || null,
+        order.billing_adjustment_cents || 0,
         JSON.stringify(cancelledOrder),
       ],
     );
@@ -1049,8 +1069,8 @@ const executeArchive = async () => {
     for (const order of ordersToArchive) {
       await run(
         `
-          INSERT INTO archived_orders (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, order_data)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO archived_orders (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, parent_order_id, billing_adjustment_cents, order_data)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
           order.id,
@@ -1062,6 +1082,8 @@ const executeArchive = async () => {
           order.payment_status,
           order.created_at,
           order.daily_ticket_number,
+          order.parent_order_id || null,
+          order.billing_adjustment_cents || 0,
           JSON.stringify(order)
         ]
       );
@@ -1100,8 +1122,8 @@ const forceArchiveLeftovers = async () => {
       if (!order) continue;
       await run(
         `
-          INSERT INTO archived_orders (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, order_data)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO archived_orders (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate, payment_status, created_at, daily_ticket_number, parent_order_id, billing_adjustment_cents, order_data)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
           order.id,
@@ -1113,6 +1135,8 @@ const forceArchiveLeftovers = async () => {
           order.payment_status,
           order.created_at,
           order.daily_ticket_number,
+          order.parent_order_id || null,
+          order.billing_adjustment_cents || 0,
           JSON.stringify(order)
         ]
       );

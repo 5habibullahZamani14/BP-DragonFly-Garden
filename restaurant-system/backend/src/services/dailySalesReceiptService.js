@@ -3,6 +3,7 @@ const printerService = require("./printerService");
 const { printCopies } = require("./receiptCopies");
 const { getStoredPrinterPreferences } = require("./printerPreferences");
 const { toCents, calculateBillFromCents } = require("../utils/billingMath");
+let broadcast = null;
 
 const all = (sql, params = []) => new Promise((resolve, reject) => {
   db.all(sql, params, (error, rows) => error ? reject(error) : resolve(rows || []));
@@ -202,38 +203,70 @@ const getOrdersForDate = async (salesDate) => {
 };
 
 const upsertStatus = async (salesDate, status, fields = {}) => {
-  await run(
-    `INSERT INTO daily_sales_receipt_logs
-       (sales_date, status, printed_at, missed_at, ignored_at, ignored_by, copy_count, order_count, total_sales, printer_job_ids, error_message)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(sales_date) DO UPDATE SET
-       status = excluded.status,
-       printed_at = excluded.printed_at,
-       missed_at = excluded.missed_at,
-       ignored_at = excluded.ignored_at,
-       ignored_by = excluded.ignored_by,
-       copy_count = excluded.copy_count,
-       order_count = excluded.order_count,
-       total_sales = excluded.total_sales,
-       printer_job_ids = excluded.printer_job_ids,
-       error_message = excluded.error_message`,
-    [
-      salesDate,
-      status,
-      fields.printedAt || null,
-      fields.missedAt || null,
-      fields.ignoredAt || null,
-      fields.ignoredBy || null,
-      fields.copyCount ?? null,
-      fields.orderCount ?? null,
-      fields.totalSales ?? null,
-      fields.printerJobIds ? JSON.stringify(fields.printerJobIds) : null,
-      fields.errorMessage || null,
-    ]
-  );
+  await run("BEGIN IMMEDIATE");
+  try {
+    const previous = await get("SELECT status FROM daily_sales_receipt_logs WHERE sales_date = ?", [salesDate]);
+    await run(
+      `INSERT INTO daily_sales_receipt_logs
+         (sales_date, status, printed_at, missed_at, ignored_at, ignored_by, copy_count, order_count, total_sales, printer_job_ids, error_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(sales_date) DO UPDATE SET
+         status = excluded.status,
+         printed_at = excluded.printed_at,
+         missed_at = excluded.missed_at,
+         ignored_at = excluded.ignored_at,
+         ignored_by = excluded.ignored_by,
+         copy_count = excluded.copy_count,
+         order_count = excluded.order_count,
+         total_sales = excluded.total_sales,
+         printer_job_ids = excluded.printer_job_ids,
+         error_message = excluded.error_message`,
+      [
+        salesDate,
+        status,
+        fields.printedAt || null,
+        fields.missedAt || null,
+        fields.ignoredAt || null,
+        fields.ignoredBy || null,
+        fields.copyCount ?? null,
+        fields.orderCount ?? null,
+        fields.totalSales ?? null,
+        fields.printerJobIds ? JSON.stringify(fields.printerJobIds) : null,
+        fields.errorMessage || null,
+      ]
+    );
+    if (previous?.status !== status) {
+      await run(
+        `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+         VALUES ('REPORT', ?, ?, ?, ?, ?, ?)`,
+        [
+          `DAILY_SALES_REPORT_${status.toUpperCase()}`,
+          fields.actorId || "system",
+          fields.actorName || fields.ignoredBy || "System",
+          salesDate,
+          `Daily Sales Report ${salesDate}`,
+          JSON.stringify({
+            sales_date: salesDate,
+            status,
+            order_count: fields.orderCount ?? null,
+            total_sales: fields.totalSales ?? null,
+            copy_count: fields.copyCount ?? null,
+            error_message: fields.errorMessage || null,
+          }),
+        ],
+      );
+    }
+    await run("COMMIT");
+    if (previous?.status !== status && broadcast) {
+      broadcast({ type: "LOG_UPDATE", payload: { category: "REPORT", action: `DAILY_SALES_REPORT_${status.toUpperCase()}` } });
+    }
+  } catch (error) {
+    await run("ROLLBACK");
+    throw error;
+  }
 };
 
-const printDailySalesReportForDate = async (salesDate, { allowReprint = false } = {}) => {
+const printDailySalesReportForDate = async (salesDate, { allowReprint = false, actorId, actorName } = {}) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(salesDate))) {
     throw new Error("Invalid sales date.");
   }
@@ -259,6 +292,8 @@ const printDailySalesReportForDate = async (salesDate, { allowReprint = false } 
       ignoredAt: new Date().toISOString(),
       ignoredBy: "Receipt copies configured to zero",
       copyCount: 0,
+      actorId,
+      actorName,
     });
     return {
       success: true,
@@ -290,6 +325,8 @@ const printDailySalesReportForDate = async (salesDate, { allowReprint = false } 
       orderCount: reportSummary.orderCount,
       totalSales: reportSummary.totalSales,
       errorMessage: failed.message || "Printer did not confirm the print job.",
+      actorId,
+      actorName,
     });
     throw new Error(failed.message || "Printer did not confirm the print job.");
   }
@@ -299,6 +336,8 @@ const printDailySalesReportForDate = async (salesDate, { allowReprint = false } 
     copyCount,
     orderCount: reportSummary.orderCount,
     totalSales: reportSummary.totalSales,
+    actorId,
+    actorName,
   });
   return {
     success: true,
@@ -367,7 +406,7 @@ const getDailySalesReceiptStatus = async () => {
   }));
 };
 
-const ignoreMissedReceipt = async (salesDate, ignoredBy) => {
+const ignoreMissedReceipt = async (salesDate, ignoredBy, actorId) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(salesDate))) throw new Error("Invalid sales date.");
   const existing = await get("SELECT status FROM daily_sales_receipt_logs WHERE sales_date = ?", [salesDate]);
   if (!existing) throw new Error("This missed report could not be found.");
@@ -375,11 +414,14 @@ const ignoreMissedReceipt = async (salesDate, ignoredBy) => {
   await upsertStatus(salesDate, "ignored", {
     ignoredAt: new Date().toISOString(),
     ignoredBy: ignoredBy || "Manager",
+    actorId,
+    actorName: ignoredBy || "Manager",
   });
   return { success: true, message: `The missed daily sales receipt for ${salesDate} was dismissed.` };
 };
 
 module.exports = {
+  setBroadcast: (callback) => { broadcast = callback; },
   reconcileDailySalesReceipts,
   printDailySalesReportForDate,
   getDailySalesReceiptStatus,

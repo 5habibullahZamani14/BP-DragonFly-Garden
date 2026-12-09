@@ -6,6 +6,7 @@ const apiMocks = vi.hoisted(() => ({
   getManagerSession: vi.fn(),
   checkSystemVersion: vi.fn(),
   fetchInventory: vi.fn(),
+  fetchFinanceObligationReminders: vi.fn(),
   requestSystemShutdown: vi.fn(),
   requestSystemRestart: vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock("@/lib/api", () => ({
   getManagerSession: apiMocks.getManagerSession,
   sendPasswordResetEmail: vi.fn(),
   fetchInventory: apiMocks.fetchInventory,
+  fetchFinanceObligationReminders: apiMocks.fetchFinanceObligationReminders,
   checkSystemVersion: apiMocks.checkSystemVersion,
   requestSystemShutdown: apiMocks.requestSystemShutdown,
   requestSystemRestart: apiMocks.requestSystemRestart,
@@ -59,6 +61,7 @@ describe("ManagementView server controls", () => {
     });
     apiMocks.checkSystemVersion.mockResolvedValue({ version: "test" });
     apiMocks.fetchInventory.mockResolvedValue([]);
+    apiMocks.fetchFinanceObligationReminders.mockResolvedValue({ today: "2026-12-09", obligations: [] });
     apiMocks.requestSystemShutdown.mockResolvedValue({ success: true });
     apiMocks.requestSystemRestart.mockResolvedValue({ success: true });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(fetchResponse));
@@ -110,5 +113,23 @@ describe("ManagementView server controls", () => {
 
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+
+  it("adds upcoming finance obligations to the manager notification tray", async () => {
+    apiMocks.fetchFinanceObligationReminders.mockResolvedValue({
+      today: "2026-12-09",
+      obligations: [{
+        id: 8,
+        name: "Water bill",
+        amount_cents: 3200,
+        due_date: "2026-12-12",
+        reminder_days_before: 5,
+      }],
+    });
+    await renderManager();
+
+    fireEvent.click(screen.getByTitle("manager.notifications"));
+    expect(await screen.findByText("manager.financeObligation.title")).toBeInTheDocument();
+    expect(screen.getByText("manager.financeObligation.message")).toBeInTheDocument();
   });
 });

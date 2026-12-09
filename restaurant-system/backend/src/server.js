@@ -380,6 +380,7 @@ managementRoutes.setupFeedbackBroadcast(broadcast);
 managementRoutes.setupMenuBroadcast(broadcast);
 managementRoutes.setupManagementBroadcast(broadcast);
 managementRoutes.setupDataCleanupBroadcast(broadcast);
+require("./services/dailySalesReceiptService").setBroadcast(broadcast);
 
 // Set up broadcast function for table routes
 tableRoutes.setBroadcast(broadcast);

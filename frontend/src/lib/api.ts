@@ -359,8 +359,36 @@ export type ManagerProfile = {
   phone: string;
 };
 
+export type FinanceObligation = {
+  id: number;
+  name: string;
+  category: string;
+  amount_cents: number;
+  amount_is_estimate: boolean;
+  due_date: string;
+  due_day: number;
+  cadence: "monthly" | "quarterly" | "yearly" | "once";
+  reminder_days_before: number;
+  enabled: boolean;
+  reminders_enabled: boolean;
+  forecast_enabled: boolean;
+  notes: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_paid_date: string | null;
+  last_paid_amount_cents: number | null;
+};
+
 export type FinanceData = {
-  orders: { id: number; total_price: number; order_type: string; table_id: number | null; created_at: string }[];
+  orders: {
+    id: number;
+    total_price: number;
+    order_type: string;
+    table_id: number | null;
+    parent_order_id?: number | null;
+    created_at: string;
+  }[];
   items: {
     id: number;
     name: string;
@@ -411,6 +439,17 @@ export type FinanceData = {
     table_id: number;
     requested_at: string;
   }[];
+  expenses: {
+    id: number;
+    expense_date: string;
+    category: string;
+    description: string;
+    amount_cents: number;
+    amount: number;
+    obligation_payment_id: number | null;
+    created_at: string;
+  }[];
+  obligations: FinanceObligation[];
 };
 
 // ── Menu ─────────────────────────────────────────────────────────────────────
@@ -1242,6 +1281,48 @@ export const fetchLogs = async (category?: string, limit = 500) => {
 export const fetchFinanceData = async (): Promise<FinanceData> => {
   return safeFetch<FinanceData>("/management/finance");
 };
+export const fetchFinanceObligationReminders = async (): Promise<{
+  today: string;
+  obligations: Pick<FinanceObligation, "id" | "name" | "amount_cents" | "due_date" | "reminder_days_before">[];
+}> => safeFetch<{
+  today: string;
+  obligations: Pick<FinanceObligation, "id" | "name" | "amount_cents" | "due_date" | "reminder_days_before">[];
+}>("/management/finance/obligation-reminders");
+export type FinanceObligationPayload = Omit<
+  FinanceObligation,
+  "id" | "amount_cents" | "created_at" | "updated_at" | "completed_at" | "last_paid_date" | "last_paid_amount_cents" | "due_day"
+> & { amount: number };
+export const createFinanceObligation = async (data: FinanceObligationPayload) =>
+  safeFetch<{ id: number }>("/management/finance/obligations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  });
+export const updateFinanceObligation = async (id: number, data: Partial<FinanceObligationPayload>) =>
+  safeFetch<{ success: boolean }>(`/management/finance/obligations/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  });
+export const payFinanceObligation = async (id: number, amount: number) =>
+  safeFetch<{ success: boolean; expense_id: number }>(`/management/finance/obligations/${id}/pay`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ amount })
+  });
+export const createFinanceExpense = async (data: {
+  expense_date: string;
+  category: string;
+  description: string;
+  amount: number;
+}) =>
+  safeFetch<FinanceData["expenses"][number]>("/management/finance/expenses", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  });
+export const deleteFinanceExpense = async (id: number) =>
+  safeFetch<{ success: boolean }>(`/management/finance/expenses/${id}`, { method: "DELETE" });
 
 export const fetchTables = async () => safeFetch<TableRecord[]>("/tables");
 export const createTable = async (data: TablePayload) =>

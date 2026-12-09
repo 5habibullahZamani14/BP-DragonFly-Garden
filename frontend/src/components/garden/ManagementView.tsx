@@ -41,10 +41,11 @@ import { LogOut, Settings, Users, PackageOpen, FileText, Grid3X3, ArrowLeft, Loa
 import type { LucideIcon } from "lucide-react";
 import { createHelpSection, HelpModal, HelpSection } from "./HelpModal";
 import { SettingsModal } from "./SettingsModal";
-import { managerAuth, logoutManager, getManagerSession, sendPasswordResetEmail, fetchInventory, checkSystemVersion, requestSystemShutdown, requestSystemRestart } from "@/lib/api";
+import { managerAuth, logoutManager, getManagerSession, sendPasswordResetEmail, fetchInventory, fetchFinanceObligationReminders, checkSystemVersion, requestSystemShutdown, requestSystemRestart } from "@/lib/api";
 import type { InventoryItem } from "@/lib/api";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
+import { formatMYR } from "@/lib/currency";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Bell, AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -94,7 +95,7 @@ type PrinterJobAlert = {
 };
 type ManagerNotification = {
   id: string;
-  type: "low_stock" | "daily_sales_missed" | "printer_issue" | "system_issue";
+  type: "low_stock" | "daily_sales_missed" | "printer_issue" | "system_issue" | "finance_obligation";
   title: string;
   message: string;
   action?: () => void;
@@ -356,7 +357,33 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
       safeConsoleError("Failed to load system alerts", error);
     }
 
+    let financeObligationNotifications: ManagerNotification[] = [];
+    try {
+      const { today, obligations } = await fetchFinanceObligationReminders();
+      financeObligationNotifications = obligations
+        .filter((obligation) => {
+          const reminderThrough = new Date(`${today}T00:00:00`);
+          reminderThrough.setDate(reminderThrough.getDate() + obligation.reminder_days_before);
+          const reminderThroughDate = `${reminderThrough.getFullYear()}-${String(reminderThrough.getMonth() + 1).padStart(2, "0")}-${String(reminderThrough.getDate()).padStart(2, "0")}`;
+          return obligation.due_date <= reminderThroughDate;
+        })
+        .map((obligation) => ({
+          id: `finance-obligation-${obligation.id}-${obligation.due_date}`,
+          type: "finance_obligation",
+          title: t("manager.financeObligation.title"),
+          message: t("manager.financeObligation.message", {
+            name: obligation.name,
+            amount: formatMYR(obligation.amount_cents / 100),
+            dueDate: obligation.due_date,
+          }),
+          action: () => goToTab("finance"),
+        }));
+    } catch (error) {
+      safeConsoleError("Failed to load finance obligation reminders", error);
+    }
+
     const combined = [
+      ...financeObligationNotifications,
       ...systemIssueNotifications,
       ...printerNotifications,
       ...missedNotifications,
@@ -377,6 +404,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
           }, 4000);
         }
       });
+      const reminderRefresh = window.setInterval(() => void loadNotifications(), 60 * 60 * 1000);
+      return () => window.clearInterval(reminderRefresh);
     } else {
       flashTriggeredRef.current = false;
     }
@@ -392,6 +421,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
     "PRINT_JOB_REVIEW_REQUIRED",
     "PRINT_JOB_REVIEW_UPDATED",
     "MANAGER_ISSUE_UPDATED",
+    "FINANCE_UPDATE",
     "CONNECTION_RESTORED",
   ], (event) => {
     if (!isLoggedIn) return;
@@ -404,6 +434,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
       event.type === "DAILY_SALES_REPORT_UPDATE" ||
       event.type === "PRINT_JOB_REVIEW_UPDATED" ||
       event.type === "MANAGER_ISSUE_UPDATED" ||
+      event.type === "FINANCE_UPDATE" ||
       event.type === "CONNECTION_RESTORED"
     ) {
       void loadNotifications();
@@ -807,6 +838,14 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
                                 </Button>
                               </div>
                             </div>
+                          ) : notif.type === "finance_obligation" ? (
+                            <button onClick={notif.action} className="w-full text-left flex gap-3 items-start">
+                              <DollarSign className="h-5 w-5 shrink-0 mt-0.5 text-amber-600" />
+                              <div>
+                                <p className="text-sm font-medium text-gray-800">{notif.title}</p>
+                                <p className="text-xs text-gray-500 mt-1 leading-snug">{notif.message}</p>
+                              </div>
+                            </button>
                           ) : (
                             <button onClick={notif.action} className="w-full text-left flex gap-3 items-start">
                               <AlertTriangle className={`h-5 w-5 shrink-0 mt-0.5 ${notif.type === "printer_issue" ? "text-red-500" : "text-orange-500"}`} />

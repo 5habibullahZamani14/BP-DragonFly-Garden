@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const sqlite3 = require("sqlite3").verbose();
+const { calculateBillFromCents } = require("../utils/billingMath");
 
 const memoryDb = new sqlite3.Database(":memory:");
 const databaseModule = require.resolve("../database/db");
@@ -36,7 +37,8 @@ const createSchema = () => new Promise((resolve, reject) => {
     CREATE TABLE payment_methods (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT, table_id INTEGER, status TEXT, total_price REAL,
-      vat_rate REAL, service_charge_rate REAL, payment_status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      vat_rate REAL, service_charge_rate REAL, billing_adjustment_cents INTEGER NOT NULL DEFAULT 0,
+      payment_status TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       customer_archived_at TEXT, kitchen_archived_at TEXT, order_type TEXT, customer_name TEXT,
       customer_phone TEXT, collection_time TEXT, delivery_address TEXT, daily_ticket_number INTEGER,
       parent_order_id INTEGER
@@ -67,7 +69,8 @@ const createSchema = () => new Promise((resolve, reject) => {
     CREATE TABLE archived_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT, original_order_id INTEGER, table_id INTEGER,
       status TEXT, total_price REAL, vat_rate REAL, service_charge_rate REAL, payment_status TEXT,
-      created_at TEXT, archived_at TEXT DEFAULT CURRENT_TIMESTAMP, daily_ticket_number INTEGER, order_data TEXT
+      created_at TEXT, archived_at TEXT DEFAULT CURRENT_TIMESTAMP, daily_ticket_number INTEGER,
+      parent_order_id INTEGER, billing_adjustment_cents INTEGER NOT NULL DEFAULT 0, order_data TEXT
     );
   `, (error) => error ? reject(error) : resolve());
 });
@@ -169,6 +172,80 @@ test("split payment records its charge once and leaves the correctly rounded rem
   assert.equal(result.parent_order.payments.length, 0);
   assert.equal(result.split_receipt.payments.length, 1);
   assert.equal((await all("SELECT order_id, amount_paid FROM payments")).length, 1);
+});
+
+test("split receipts preserve the original rounded total when shares would round down", async () => {
+  const orderId = await seedOrder({
+    items: [
+      { menuItemId: 1, quantity: 1, price: 1 },
+      { menuItemId: 2, quantity: 1, price: 4 },
+    ],
+    serviceRate: 0.1,
+    vatRate: 0.06,
+  });
+  const originalBill = calculateBillFromCents(500, 0.1, 0.06).totalCents;
+  const result = await paymentController.splitPayment(orderId, {
+    payment_method_id: 1,
+    split_items: { 1: 1 },
+    employee_id: "cashier-1",
+    employee_name: "Cashier",
+  });
+
+  assert.equal(
+    Math.round((result.split_receipt.total_with_vat + result.parent_order.total_with_vat) * 100),
+    originalBill,
+  );
+  assert.equal(result.parent_order.total_with_vat, 4.7);
+  const settledParent = await paymentController.processPayment(orderId, {
+    payment_method_id: 1,
+    amount_paid: 4.7,
+    employee_id: "cashier-1",
+    employee_name: "Cashier",
+  });
+  assert.equal(settledParent.payment_status, "paid");
+});
+
+test("split receipt allocation preserves the original total when independent rounding would overcharge", async () => {
+  const orderId = await seedOrder({
+    items: [
+      { menuItemId: 1, quantity: 1, price: 1.05 },
+      { menuItemId: 2, quantity: 1, price: 3.97 },
+    ],
+    serviceRate: 0.1,
+    vatRate: 0.06,
+  });
+  const originalBill = calculateBillFromCents(502, 0.1, 0.06).totalCents;
+  const result = await paymentController.splitPayment(orderId, {
+    payment_method_id: 1,
+    split_items: { 1: 1 },
+    employee_id: "cashier-1",
+    employee_name: "Cashier",
+  });
+
+  assert.equal(
+    Math.round((result.split_receipt.total_with_vat + result.parent_order.total_with_vat) * 100),
+    originalBill,
+  );
+  assert.equal(result.parent_order.billing_adjustment_cents, -5);
+});
+
+test("split receipt ticket numbers include already archived tickets for today", async () => {
+  const orderId = await seedOrder();
+  await run(
+    `INSERT INTO archived_orders
+      (original_order_id, table_id, status, total_price, vat_rate, service_charge_rate,
+       payment_status, created_at, daily_ticket_number, order_data)
+     VALUES (999, 1, 'archived', 1, 0, 0, 'paid', datetime('now', 'localtime'), 40, '{}')`,
+  );
+
+  const result = await paymentController.splitPayment(orderId, {
+    payment_method_id: 1,
+    split_items: { 1: 1 },
+    employee_id: "cashier-1",
+    employee_name: "Cashier",
+  });
+
+  assert.equal(result.split_receipt.daily_ticket_number, 41);
 });
 
 test("split rejects an unknown item and rolls back without creating a receipt", async () => {

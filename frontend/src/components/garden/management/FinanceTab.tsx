@@ -1,15 +1,26 @@
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, type FormEvent } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { fetchFinanceData, FinanceData } from "@/lib/api";
+import { Switch } from "@/components/ui/switch";
+import {
+  createFinanceExpense,
+  createFinanceObligation,
+  deleteFinanceExpense,
+  fetchFinanceData,
+  FinanceData,
+  FinanceObligation,
+  FinanceObligationPayload,
+  payFinanceObligation,
+  updateFinanceObligation,
+} from "@/lib/api";
 import { useWebSocket } from "@/lib/useWebSocket";
 import { 
   DollarSign, TrendingUp, TrendingDown, PieChart, 
   Activity, ArrowUpRight, ArrowDownRight, PackageOpen,
   Bell, AlertTriangle, Utensils, Brain
 } from "lucide-react";
-import { 
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
+import {
+  XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
   BarChart, Bar, Cell, LineChart, Line, Legend
 } from "recharts";
 import ChartCardFooter from "@/components/ui/ChartCardFooter";
@@ -19,6 +30,45 @@ import CardFilters from "@/components/ui/CardFilters";
 import { PageSkeleton, ChartSkeleton, KpiSkeleton } from "@/components/ui/LoadingSkeletons";
 import { getLocalDateString, matchesTimeframe, parseDbTimestamp, type TimeframeValue } from "@/lib/parseDbTimestamp";
 import { safeConsoleError } from "@/lib/safeConsole";
+import { formatMYR } from "@/lib/currency";
+
+type ObligationFormState = Omit<FinanceObligationPayload, "amount"> & { amount: string };
+
+const createEmptyObligationForm = (): ObligationFormState => ({
+  name: "",
+  category: "rent",
+  amount: "",
+  amount_is_estimate: true,
+  due_date: getLocalDateString(new Date()),
+  cadence: "monthly",
+  reminder_days_before: 7,
+  enabled: true,
+  reminders_enabled: true,
+  forecast_enabled: true,
+  notes: "",
+});
+
+const countObligationOccurrencesThrough = (obligation: FinanceObligation, cutoffDate: string) => {
+  if (obligation.due_date > cutoffDate) return 0;
+  if (obligation.cadence === "once") return 1;
+  const monthSteps = { monthly: 1, quarterly: 3, yearly: 12 }[obligation.cadence];
+  if (!monthSteps) return 0;
+  const [startYear, startMonth] = obligation.due_date.split("-").map(Number);
+  const [cutoffYear, cutoffMonth] = cutoffDate.split("-").map(Number);
+  const cutoffMonthIndex = cutoffYear * 12 + cutoffMonth - 1;
+  let monthIndex = startYear * 12 + startMonth - 1;
+  let occurrences = 0;
+  while (monthIndex <= cutoffMonthIndex) {
+    const year = Math.floor(monthIndex / 12);
+    const month = monthIndex % 12 + 1;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const day = Math.min(obligation.due_day, lastDay);
+    const scheduledDate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    if (scheduledDate >= obligation.due_date && scheduledDate <= cutoffDate) occurrences += 1;
+    monthIndex += monthSteps;
+  }
+  return occurrences;
+};
 
 export const FinanceTab = () => {
   const { t } = useTranslation();
@@ -26,6 +76,20 @@ export const FinanceTab = () => {
   const [loading, setLoading] = useState(true);
   const [topItemsCount, setTopItemsCount] = useState<number>(5);
   const hasLoadedFinanceDataRef = useRef(false);
+  const [expenseDate, setExpenseDate] = useState(() => getLocalDateString(new Date()));
+  const [expenseCategory, setExpenseCategory] = useState("ingredients");
+  const [expenseDescription, setExpenseDescription] = useState("");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseError, setExpenseError] = useState("");
+  const [expenseSaving, setExpenseSaving] = useState(false);
+  const [deletingExpenseId, setDeletingExpenseId] = useState<number | null>(null);
+  const [obligationForm, setObligationForm] = useState<ObligationFormState>(createEmptyObligationForm);
+  const [editingObligationId, setEditingObligationId] = useState<number | null>(null);
+  const [obligationSaving, setObligationSaving] = useState(false);
+  const [obligationUpdatingId, setObligationUpdatingId] = useState<number | null>(null);
+  const [obligationError, setObligationError] = useState("");
+  const [payingObligationId, setPayingObligationId] = useState<number | null>(null);
+  const [paidAmount, setPaidAmount] = useState("");
 
   // --- Filter States for Card 1: Overview Metrics ---
   const [metricsTimeframe, setMetricsTimeframe] = useState<TimeframeValue>('all');
@@ -37,7 +101,6 @@ export const FinanceTab = () => {
   const [timelineTimeframe, setTimelineTimeframe] = useState<TimeframeValue>('all');
   const [timelineStartDate, setTimelineStartDate] = useState<string>("");
   const [timelineEndDate, setTimelineEndDate] = useState<string>("");
-  const [timelineProductType, setTimelineProductType] = useState<'all' | 'food' | 'drink' | 'merchandise'>('all');
 
   // --- Filter States for Card 3: Top Profit Drivers ---
   const [driversTimeframe, setDriversTimeframe] = useState<TimeframeValue>('all');
@@ -90,6 +153,7 @@ export const FinanceTab = () => {
     "NEW_ORDER",
     "ORDER_STATUS_UPDATE",
     "NEW_PAYMENT",
+    "FINANCE_UPDATE",
     "INVENTORY_UPDATE",
     "NEW_FEEDBACK",
     "FEEDBACK_RESPONSE",
@@ -157,26 +221,239 @@ export const FinanceTab = () => {
     return { revenue, cost, profit, margin };
   }, [data, metricsTimeframe, metricsProductType, metricsStartDate, metricsEndDate]);
 
+  const currentMonthFinance = useMemo(() => {
+    if (!data) return {
+      revenue: 0,
+      cost: 0,
+      grossProfit: 0,
+      expenses: 0,
+      expectedObligations: [],
+      expectedObligationTotal: 0,
+      projectedExpenses: 0,
+      operatingEstimate: 0,
+      expenseRows: [],
+    };
+    const now = new Date();
+    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const monthEnd = getLocalDateString(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+    const costMap = new Map<number, number>();
+    data.items.forEach((item) => costMap.set(item.id, item.unit_cost || 0));
+    const monthItems = data.order_items.filter((item) => {
+      const date = parseDbTimestamp(item.created_at);
+      return date && date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+    });
+    const revenue = monthItems.reduce((sum, item) => sum + item.quantity * item.price_at_order_time, 0);
+    const cost = monthItems.reduce(
+      (sum, item) => sum + item.quantity * (costMap.get(item.menu_item_id) || 0),
+      0,
+    );
+    const expenseRows = (data.expenses || []).filter((expense) => expense.expense_date.startsWith(monthKey));
+    const expenses = expenseRows.reduce((sum, expense) => sum + expense.amount_cents / 100, 0);
+    const grossProfit = revenue - cost;
+    const expectedObligations = (data.obligations || []).filter((obligation) =>
+      obligation.enabled
+      && obligation.forecast_enabled
+      && !obligation.completed_at
+      && obligation.due_date <= monthEnd
+    );
+    const expectedObligationTotal = expectedObligations.reduce(
+      (sum, obligation) => sum + obligation.amount_cents / 100 * countObligationOccurrencesThrough(obligation, monthEnd),
+      0,
+    );
+    const projectedExpenses = expenses + expectedObligationTotal;
+    return {
+      revenue,
+      cost,
+      grossProfit,
+      expenses,
+      expectedObligations,
+      expectedObligationTotal,
+      projectedExpenses,
+      operatingEstimate: grossProfit - projectedExpenses,
+      expenseRows,
+    };
+  }, [data]);
+
+  const expenseCategories = [
+    "ingredients", "utilities", "electricity", "water", "gas", "rent", "payroll",
+    "licenses", "insurance", "maintenance", "supplies", "marketing", "taxes", "loan", "other",
+  ] as const;
+
+  const obligationCategories = expenseCategories;
+  const activeObligations = (data?.obligations || []).filter((obligation) => obligation.enabled && !obligation.completed_at);
+  const disabledObligations = (data?.obligations || []).filter((obligation) => !obligation.enabled && !obligation.completed_at);
+  const completedObligations = (data?.obligations || []).filter((obligation) => Boolean(obligation.completed_at));
+
+  const dueSoonObligations = useMemo(() => {
+    const today = getLocalDateString(new Date());
+    return (data?.obligations || []).filter((obligation) => {
+      if (!obligation.enabled || !obligation.reminders_enabled || obligation.completed_at) return false;
+      const reminderThrough = new Date(`${today}T00:00:00`);
+      reminderThrough.setDate(reminderThrough.getDate() + obligation.reminder_days_before);
+      return obligation.due_date <= getLocalDateString(reminderThrough);
+    });
+  }, [data]);
+
+  const handleExpenseSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setExpenseError("");
+    setExpenseSaving(true);
+    try {
+      await createFinanceExpense({
+        expense_date: expenseDate,
+        category: expenseCategory,
+        description: expenseDescription,
+        amount: Number(expenseAmount),
+      });
+      setExpenseDescription("");
+      setExpenseAmount("");
+      await loadData();
+    } catch (error) {
+      safeConsoleError("Failed to record finance expense", error);
+      setExpenseError(error instanceof Error ? error.message : t("m.finance.expenseSaveFailed"));
+    } finally {
+      setExpenseSaving(false);
+    }
+  };
+
+  const handleExpenseDelete = async (id: number) => {
+    const expense = currentMonthFinance.expenseRows.find((candidate) => candidate.id === id);
+    const confirmationKey = expense?.obligation_payment_id
+      ? "m.finance.obligationPaymentUndoConfirm"
+      : "m.finance.expenseDeleteConfirm";
+    if (!window.confirm(t(confirmationKey))) return;
+    setExpenseError("");
+    setDeletingExpenseId(id);
+    try {
+      await deleteFinanceExpense(id);
+      await loadData();
+    } catch (error) {
+      safeConsoleError("Failed to remove finance expense", error);
+      setExpenseError(error instanceof Error ? error.message : t("m.finance.expenseDeleteFailed"));
+    } finally {
+      setDeletingExpenseId(null);
+    }
+  };
+
+  const handleObligationSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setObligationError("");
+    setObligationSaving(true);
+    const payload: FinanceObligationPayload = { ...obligationForm, amount: Number(obligationForm.amount) };
+    try {
+      if (editingObligationId !== null) {
+        await updateFinanceObligation(editingObligationId, payload);
+      } else {
+        await createFinanceObligation(payload);
+      }
+      setObligationForm(createEmptyObligationForm());
+      setEditingObligationId(null);
+      await loadData();
+    } catch (error) {
+      safeConsoleError("Failed to save finance obligation", error);
+      setObligationError(error instanceof Error ? error.message : t("m.finance.obligationSaveFailed"));
+    } finally {
+      setObligationSaving(false);
+    }
+  };
+
+  const handleObligationUpdate = async (id: number, patch: Partial<FinanceObligationPayload>) => {
+    setObligationError("");
+    setObligationUpdatingId(id);
+    try {
+      await updateFinanceObligation(id, patch);
+      await loadData();
+    } catch (error) {
+      safeConsoleError("Failed to update finance obligation", error);
+      setObligationError(error instanceof Error ? error.message : t("m.finance.obligationSaveFailed"));
+    } finally {
+      setObligationUpdatingId(null);
+    }
+  };
+
+  const handleEditObligation = (obligation: FinanceObligation) => {
+    setEditingObligationId(obligation.id);
+    setObligationForm({
+      name: obligation.name,
+      category: obligation.category,
+      amount: (obligation.amount_cents / 100).toFixed(2),
+      amount_is_estimate: obligation.amount_is_estimate,
+      due_date: obligation.due_date,
+      cadence: obligation.cadence,
+      reminder_days_before: obligation.reminder_days_before,
+      enabled: obligation.enabled,
+      reminders_enabled: obligation.reminders_enabled,
+      forecast_enabled: obligation.forecast_enabled,
+      notes: obligation.notes || "",
+    });
+  };
+
+  const handleObligationPayment = async (obligationId: number) => {
+    setObligationError("");
+    setObligationUpdatingId(obligationId);
+    try {
+      await payFinanceObligation(obligationId, Number(paidAmount));
+      setPayingObligationId(null);
+      setPaidAmount("");
+      await loadData();
+    } catch (error) {
+      safeConsoleError("Failed to record finance obligation payment", error);
+      setObligationError(error instanceof Error ? error.message : t("m.finance.obligationPaymentFailed"));
+    } finally {
+      setObligationUpdatingId(null);
+    }
+  };
+
   // --- Compute 2. Revenue Timeline Chart ---
   const revenueByDay = useMemo(() => {
-    const filtered = filterOrderItems(timelineTimeframe, timelineProductType, timelineStartDate, timelineEndDate);
-    const days: Record<string, { date: string; total: number; sortKey: number }> = {};
+    const filtered = filterOrderItems(timelineTimeframe, "all", timelineStartDate, timelineEndDate);
+    const days: Record<string, {
+      date: string;
+      dateLabel: string;
+      food: number;
+      drink: number;
+      merchandise: number;
+      total: number;
+      sortKey: number;
+    }> = {};
     
     filtered.forEach(oi => {
       const parsed = parseDbTimestamp(oi.created_at);
       if (!parsed) return;
-      const date = parsed.toLocaleDateString('en-MY', { month: 'short', day: 'numeric' });
+      const date = getLocalDateString(parsed);
+      const dateLabel = parsed.toLocaleDateString('en-MY', {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
       const sortKey = parsed.getTime();
       if (!days[date]) {
-        days[date] = { date, total: 0, sortKey };
+        days[date] = { date, dateLabel, food: 0, drink: 0, merchandise: 0, total: 0, sortKey };
       }
-      days[date].total += oi.quantity * oi.price_at_order_time;
+      const revenue = oi.quantity * oi.price_at_order_time;
+      if (oi.type === "food") {
+        days[date].food += revenue;
+        days[date].total += revenue;
+      } else if (oi.type === "drink") {
+        days[date].drink += revenue;
+        days[date].total += revenue;
+      } else if (oi.type === "merchandise") {
+        days[date].merchandise += revenue;
+        days[date].total += revenue;
+      }
     });
 
     return Object.values(days)
       .sort((a, b) => a.sortKey - b.sortKey)
-      .map(({ date, total }) => ({ date, total }));
-  }, [data, timelineTimeframe, timelineProductType, timelineStartDate, timelineEndDate]);
+      .map(({ date, dateLabel, food, drink, merchandise, total }) => ({
+        date,
+        dateLabel,
+        food,
+        drink,
+        merchandise,
+        total,
+      }));
+  }, [data, timelineTimeframe, timelineStartDate, timelineEndDate]);
 
   // --- Compute 3. Top Profit Drivers Chart ---
   const topItemsData = useMemo(() => {
@@ -354,7 +631,7 @@ export const FinanceTab = () => {
   const orderPopularityData = useMemo(() => {
     if (!data) return [];
     
-    let filteredOrders = data.orders;
+    let filteredOrders = data.orders.filter((order) => !order.parent_order_id);
 
     // Timeframe Filter
     if (popularityTimeframe !== 'all') {
@@ -366,28 +643,32 @@ export const FinanceTab = () => {
     // Product Type Filter (Only count orders containing the selected type)
     if (popularityProductType !== 'all') {
       const matchingOrderIds = new Set<number>();
+      const parentOrderById = new Map(data.orders.map((order) => [order.id, order.parent_order_id]));
       data.order_items.forEach(oi => {
         if (oi.type === popularityProductType) {
           matchingOrderIds.add(oi.order_id);
+          const parentOrderId = parentOrderById.get(oi.order_id);
+          if (parentOrderId) matchingOrderIds.add(parentOrderId);
         }
       });
       filteredOrders = filteredOrders.filter(o => matchingOrderIds.has(o.id));
     }
 
-    const days: Record<string, { date: string; dine_in: number; takeaway: number; delivery: number; counter: number; sortKey: number }> = {};
+    const days: Record<string, { date: string; dine_in: number; takeaway: number; delivery: number; pickup: number; counter: number; sortKey: number }> = {};
     
     filteredOrders.forEach(order => {
       const parsed = parseDbTimestamp(order.created_at);
       if (!parsed) return;
       const date = parsed.toLocaleDateString('en-MY', { month: 'short', day: 'numeric' });
       if (!days[date]) {
-        days[date] = { date, dine_in: 0, takeaway: 0, delivery: 0, counter: 0, sortKey: parsed.getTime() };
+        days[date] = { date, dine_in: 0, takeaway: 0, delivery: 0, pickup: 0, counter: 0, sortKey: parsed.getTime() };
       }
       
       const type = order.order_type || "DINE_IN";
       if (type === "DINE_IN") days[date].dine_in += 1;
       else if (type === "TAKEAWAY") days[date].takeaway += 1;
-      else if (type === "DELIVERY" || type === "PICKUP") days[date].delivery += 1;
+      else if (type === "DELIVERY") days[date].delivery += 1;
+      else if (type === "PICKUP") days[date].pickup += 1;
       else if (type === "COUNTER") days[date].counter += 1;
     });
 
@@ -520,7 +801,7 @@ export const FinanceTab = () => {
           </div>
           <CardContent className="p-6 relative z-10">
             <p className="text-sm font-bold tracking-wider uppercase text-foreground/50 mb-1">{t("m.totRev")}</p>
-            <h4 className="text-4xl font-1 font-bold text-emerald-700">RM {metrics.revenue.toFixed(2)}</h4>
+            <h4 className="text-4xl font-1 font-bold text-emerald-700">{formatMYR(metrics.revenue)}</h4>
             <div className="mt-4 flex items-center text-xs font-bold text-emerald-600 bg-emerald-50 w-fit px-2 py-1 rounded-full">
               <ArrowUpRight className="w-3 h-3 mr-1" /> {t("m.grossIncome")}
             </div>
@@ -533,7 +814,7 @@ export const FinanceTab = () => {
           </div>
           <CardContent className="p-6 relative z-10">
             <p className="text-sm font-bold tracking-wider uppercase text-foreground/50 mb-1">{t("m.cogs")}</p>
-            <h4 className="text-4xl font-1 font-bold text-rose-700">RM {metrics.cost.toFixed(2)}</h4>
+            <h4 className="text-4xl font-1 font-bold text-rose-700">{formatMYR(metrics.cost)}</h4>
             <div className="mt-4 flex items-center text-xs font-bold text-rose-600 bg-rose-50 w-fit px-2 py-1 rounded-full">
               <ArrowDownRight className="w-3 h-3 mr-1" /> {t("m.ingredientCosts")}
             </div>
@@ -546,7 +827,7 @@ export const FinanceTab = () => {
           </div>
           <CardContent className="p-6 relative z-10">
             <p className="text-sm font-bold tracking-wider uppercase text-foreground/50 mb-1">{t("m.grossProf")}</p>
-            <h4 className="text-4xl font-1 font-bold text-blue-700">RM {metrics.profit.toFixed(2)}</h4>
+            <h4 className="text-4xl font-1 font-bold text-blue-700">{formatMYR(metrics.profit)}</h4>
             <div className="mt-4 flex items-center text-xs font-bold text-blue-600 bg-blue-50 w-fit px-2 py-1 rounded-full">
               <Activity className="w-3 h-3 mr-1" /> {t("m.netEarn")}
             </div>
@@ -567,6 +848,466 @@ export const FinanceTab = () => {
         </Card>
       </div>
 
+      <section className="space-y-4 rounded-3xl border border-white/50 bg-white/75 p-6 shadow-lg">
+        <div>
+          <h3 className="font-1 text-xl font-bold text-[#142d1f]">{t("m.finance.monthlySummary")}</h3>
+          <p className="mt-1 text-sm text-foreground/60">{t("m.finance.monthlySummaryDescription")}</p>
+        </div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          {[
+            [t("m.finance.monthlyRevenue"), currentMonthFinance.revenue],
+            [t("m.finance.monthlyCost"), currentMonthFinance.cost],
+            [t("m.finance.monthlyGrossProfit"), currentMonthFinance.grossProfit],
+            [t("m.finance.monthlyExpenses"), currentMonthFinance.expenses],
+            [t("m.finance.monthlyOperatingEstimate"), currentMonthFinance.operatingEstimate],
+          ].map(([label, amount]) => (
+            <div key={String(label)} className="rounded-2xl bg-slate-50 p-4">
+              <p className="text-xs font-semibold text-slate-500">{label}</p>
+              <p className="mt-1 text-lg font-bold text-slate-800">{formatMYR(Number(amount))}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs leading-relaxed text-amber-800">{t("m.finance.monthlyEstimateDisclaimer")}</p>
+
+        <form onSubmit={handleExpenseSubmit} className="grid gap-3 border-t border-slate-200 pt-4 md:grid-cols-2 xl:grid-cols-5">
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.expenseDate")}
+            <input
+              aria-label={t("m.finance.expenseDate")}
+              type="date"
+              required
+              value={expenseDate}
+              onChange={(event) => setExpenseDate(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.expenseCategory")}
+            <select
+              aria-label={t("m.finance.expenseCategory")}
+              value={expenseCategory}
+              onChange={(event) => setExpenseCategory(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            >
+              {expenseCategories.map((category) => (
+                <option key={category} value={category}>{t(`m.finance.category.${category}`)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.expenseDescription")}
+            <input
+              aria-label={t("m.finance.expenseDescription")}
+              type="text"
+              required
+              maxLength={250}
+              value={expenseDescription}
+              onChange={(event) => setExpenseDescription(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.expenseAmount")}
+            <input
+              aria-label={t("m.finance.expenseAmount")}
+              type="number"
+              min="0.01"
+              max="10000000"
+              step="0.01"
+              required
+              value={expenseAmount}
+              onChange={(event) => setExpenseAmount(event.target.value)}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={expenseSaving}
+            className="self-end rounded-xl bg-emerald-700 px-4 py-2.5 font-bold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {expenseSaving ? t("m.finance.savingExpense") : t("m.finance.recordExpense")}
+          </button>
+          {expenseError && <p role="alert" className="text-sm font-medium text-red-700 md:col-span-2 xl:col-span-5">{expenseError}</p>}
+        </form>
+
+        <div className="overflow-x-auto">
+          <h4 className="mb-2 font-semibold text-slate-700">{t("m.finance.expensesThisMonth")}</h4>
+          {currentMonthFinance.expenseRows.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">{t("m.finance.noExpenses")}</p>
+          ) : (
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead className="border-b text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="py-2">{t("m.finance.expenseDate")}</th>
+                  <th className="py-2">{t("m.finance.expenseCategory")}</th>
+                  <th className="py-2">{t("m.finance.expenseDescription")}</th>
+                  <th className="py-2 text-right">{t("m.finance.expenseAmount")}</th>
+                  <th className="py-2 text-right">{t("m.finance.expenseActions")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {currentMonthFinance.expenseRows.map((expense) => (
+                  <tr key={expense.id}>
+                    <td className="py-2">{expense.expense_date}</td>
+                    <td className="py-2">{t(`m.finance.category.${expense.category}`)}</td>
+                    <td className="py-2">{expense.description}</td>
+                    <td className="py-2 text-right">{formatMYR(expense.amount_cents / 100)}</td>
+                    <td className="py-2 text-right">
+                      <button
+                        type="button"
+                        disabled={deletingExpenseId === expense.id}
+                        onClick={() => void handleExpenseDelete(expense.id)}
+                        className="rounded-lg px-2 py-1 text-red-700 hover:bg-red-50 disabled:opacity-50"
+                        aria-label={`${t(expense.obligation_payment_id ? "m.finance.undoPayment" : "m.finance.deleteExpense")} ${expense.description}`}
+                      >
+                        {deletingExpenseId === expense.id
+                          ? t("m.finance.deletingExpense")
+                          : t(expense.obligation_payment_id ? "m.finance.undoPayment" : "m.finance.deleteExpense")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      <section className="space-y-5 rounded-3xl border border-emerald-100 bg-white/80 p-6 shadow-lg">
+        <div>
+          <h3 className="font-1 text-xl font-bold text-[#142d1f]">{t("m.finance.obligationsTitle")}</h3>
+          <p className="mt-1 text-sm text-foreground/60">{t("m.finance.obligationsDescription")}</p>
+        </div>
+
+        {dueSoonObligations.length > 0 && (
+          <div role="status" aria-live="polite" className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <h4 className="font-semibold text-amber-950">{t("m.finance.dueRemindersTitle")}</h4>
+            <ul className="mt-2 space-y-1 text-sm text-amber-900">
+              {dueSoonObligations.map((obligation) => (
+                <li key={obligation.id}>
+                  <strong>{obligation.name}</strong> — {t("m.finance.dueOn", { date: obligation.due_date })} ·
+                  {" "}{formatMYR(obligation.amount_cents / 100)}{obligation.amount_is_estimate ? ` (${t("m.finance.estimateLabel")})` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="grid gap-3 md:grid-cols-3">
+          {[
+            [t("m.finance.expectedObligations"), currentMonthFinance.expectedObligationTotal],
+            [t("m.finance.projectedExpenses"), currentMonthFinance.projectedExpenses],
+            [t("m.finance.projectedOperatingResult"), currentMonthFinance.operatingEstimate],
+          ].map(([label, amount]) => (
+            <div key={String(label)} className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4">
+              <p className="text-xs font-semibold text-emerald-900/70">{label}</p>
+              <p className="mt-1 text-xl font-bold text-emerald-950">{formatMYR(Number(amount))}</p>
+            </div>
+          ))}
+        </div>
+        <p className="text-xs leading-relaxed text-slate-600">{t("m.finance.projectionDisclaimer")}</p>
+
+        <form onSubmit={handleObligationSubmit} className="grid gap-3 border-t border-slate-200 pt-5 md:grid-cols-2 xl:grid-cols-4">
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.obligationName")}
+            <input
+              aria-label={t("m.finance.obligationName")}
+              type="text"
+              maxLength={120}
+              required
+              value={obligationForm.name}
+              onChange={(event) => setObligationForm((form) => ({ ...form, name: event.target.value }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.expenseCategory")}
+            <select
+              aria-label={t("m.finance.expenseCategory")}
+              value={obligationForm.category}
+              onChange={(event) => setObligationForm((form) => ({ ...form, category: event.target.value }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            >
+              {obligationCategories.map((category) => (
+                <option key={category} value={category}>{t(`m.finance.category.${category}`)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.plannedAmount")}
+            <input
+              aria-label={t("m.finance.plannedAmount")}
+              type="number"
+              min="0.01"
+              max="10000000"
+              step="0.01"
+              required
+              value={obligationForm.amount}
+              onChange={(event) => setObligationForm((form) => ({ ...form, amount: event.target.value }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.nextDueDate")}
+            <input
+              aria-label={t("m.finance.nextDueDate")}
+              type="date"
+              required
+              value={obligationForm.due_date}
+              onChange={(event) => setObligationForm((form) => ({ ...form, due_date: event.target.value }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.schedule")}
+            <select
+              aria-label={t("m.finance.schedule")}
+              value={obligationForm.cadence}
+              onChange={(event) => setObligationForm((form) => ({ ...form, cadence: event.target.value as FinanceObligation["cadence"] }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            >
+              {(["monthly", "quarterly", "yearly", "once"] as const).map((cadence) => (
+                <option key={cadence} value={cadence}>{t(`m.finance.cadence.${cadence}`)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-700">
+            {t("m.finance.remindDaysBefore")}
+            <input
+              aria-label={t("m.finance.remindDaysBefore")}
+              type="number"
+              min="0"
+              max="60"
+              step="1"
+              required
+              value={obligationForm.reminder_days_before}
+              onChange={(event) => setObligationForm((form) => ({ ...form, reminder_days_before: Number(event.target.value) }))}
+              className="mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-700 md:col-span-2">
+            {t("m.finance.obligationNotes")}
+            <textarea
+              aria-label={t("m.finance.obligationNotes")}
+              maxLength={500}
+              rows={2}
+              value={obligationForm.notes || ""}
+              onChange={(event) => setObligationForm((form) => ({ ...form, notes: event.target.value }))}
+              className="mt-1 block w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+            />
+          </label>
+
+          <div className="grid gap-2 rounded-xl bg-slate-50 p-3 md:col-span-2 xl:col-span-4 sm:grid-cols-2">
+            <label className="flex items-center justify-between gap-3 text-sm text-slate-700">
+              <span>{t("m.finance.amountIsEstimate")}</span>
+              <Switch
+                checked={obligationForm.amount_is_estimate}
+                onCheckedChange={(checked) => setObligationForm((form) => ({ ...form, amount_is_estimate: checked }))}
+                aria-label={t("m.finance.amountIsEstimate")}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm text-slate-700">
+              <span>{t("m.finance.trackObligation")}</span>
+              <Switch
+                checked={obligationForm.enabled}
+                onCheckedChange={(checked) => setObligationForm((form) => ({ ...form, enabled: checked }))}
+                aria-label={t("m.finance.trackObligation")}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm text-slate-700">
+              <span>{t("m.finance.enableReminders")}</span>
+              <Switch
+                checked={obligationForm.reminders_enabled}
+                onCheckedChange={(checked) => setObligationForm((form) => ({ ...form, reminders_enabled: checked }))}
+                aria-label={t("m.finance.enableReminders")}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm text-slate-700">
+              <span>{t("m.finance.includeInForecast")}</span>
+              <Switch
+                checked={obligationForm.forecast_enabled}
+                onCheckedChange={(checked) => setObligationForm((form) => ({ ...form, forecast_enabled: checked }))}
+                aria-label={t("m.finance.includeInForecast")}
+              />
+            </label>
+          </div>
+          {obligationError && <p role="alert" className="text-sm font-medium text-red-700 md:col-span-2 xl:col-span-4">{obligationError}</p>}
+          <div className="flex flex-wrap gap-2 xl:col-span-4">
+            <button
+              type="submit"
+              disabled={obligationSaving}
+              className="rounded-xl bg-emerald-700 px-4 py-2.5 font-bold text-white transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {obligationSaving
+                ? t("m.finance.savingObligation")
+                : editingObligationId === null
+                  ? t("m.finance.addObligation")
+                  : t("m.finance.saveObligation")}
+            </button>
+            {editingObligationId !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingObligationId(null);
+                  setObligationForm(createEmptyObligationForm());
+                }}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {t("m.cancel")}
+              </button>
+            )}
+          </div>
+        </form>
+
+        {activeObligations.length === 0 ? (
+          <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">{t("m.finance.noActiveObligations")}</p>
+        ) : (
+          <div className="space-y-3">
+            {activeObligations.map((obligation) => (
+              <article key={obligation.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="font-bold text-slate-900">{obligation.name}</h4>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                        {t(`m.finance.category.${obligation.category}`)}
+                      </span>
+                      {obligation.amount_is_estimate && (
+                        <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">{t("m.finance.estimateLabel")}</span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {formatMYR(obligation.amount_cents / 100)} · {t(`m.finance.cadence.${obligation.cadence}`)} · {t("m.finance.dueOn", { date: obligation.due_date })}
+                    </p>
+                    {obligation.notes && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-500">{obligation.notes}</p>}
+                    {obligation.last_paid_date && (
+                      <p className="mt-2 text-xs text-slate-500">
+                        {t("m.finance.lastPaid", {
+                          date: obligation.last_paid_date,
+                          amount: formatMYR((obligation.last_paid_amount_cents || 0) / 100),
+                        })}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleEditObligation(obligation)}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {t("m.finance.editObligation")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPayingObligationId(payingObligationId === obligation.id ? null : obligation.id);
+                        setPaidAmount((obligation.amount_cents / 100).toFixed(2));
+                        setObligationError("");
+                      }}
+                      className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                    >
+                      {t("m.finance.recordPayment")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-3">
+                  {([
+                    ["enabled", "m.finance.trackObligation"],
+                    ["reminders_enabled", "m.finance.enableReminders"],
+                    ["forecast_enabled", "m.finance.includeInForecast"],
+                  ] as const).map(([field, labelKey]) => (
+                    <label key={field} className="flex items-center justify-between gap-3 text-sm text-slate-600">
+                      <span>{t(labelKey)}</span>
+                      <Switch
+                        checked={obligation[field]}
+                        disabled={obligationUpdatingId === obligation.id}
+                        onCheckedChange={(checked) => void handleObligationUpdate(obligation.id, { [field]: checked })}
+                        aria-label={`${t(labelKey)} ${obligation.name}`}
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                {payingObligationId === obligation.id && (
+                  <form
+                    className="mt-4 flex flex-wrap items-end gap-3 rounded-xl bg-emerald-50 p-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleObligationPayment(obligation.id);
+                    }}
+                  >
+                    <label className="text-sm font-semibold text-slate-700">
+                      {t("m.finance.actualPaymentAmount")}
+                      <input
+                        aria-label={`${t("m.finance.actualPaymentAmount")} ${obligation.name}`}
+                        type="number"
+                        min="0.01"
+                        max="10000000"
+                        step="0.01"
+                        required
+                        value={paidAmount}
+                        onChange={(event) => setPaidAmount(event.target.value)}
+                        className="mt-1 block w-48 rounded-xl border border-slate-200 bg-white px-3 py-2 font-normal"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={obligationUpdatingId === obligation.id}
+                      className="rounded-xl bg-emerald-700 px-4 py-2.5 font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      {obligationUpdatingId === obligation.id ? t("m.finance.savingExpense") : t("m.finance.confirmPayment")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayingObligationId(null)}
+                      className="rounded-xl border border-slate-300 px-4 py-2.5 font-semibold text-slate-700 hover:bg-white"
+                    >
+                      {t("m.cancel")}
+                    </button>
+                  </form>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+
+        {(disabledObligations.length > 0 || completedObligations.length > 0) && (
+          <details className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-slate-600">
+            <summary className="cursor-pointer text-sm font-semibold">
+              {t("m.finance.inactiveAndCompleted", { count: disabledObligations.length + completedObligations.length })}
+            </summary>
+            <div className="mt-4 space-y-2">
+              {disabledObligations.map((obligation) => (
+                <div key={obligation.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/70 p-3 opacity-70">
+                  <div>
+                    <p className="font-semibold text-slate-700">{obligation.name}</p>
+                    <p className="text-xs">{t(`m.finance.category.${obligation.category}`)} · {formatMYR(obligation.amount_cents / 100)} · {t("m.finance.dueOn", { date: obligation.due_date })}</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => handleEditObligation(obligation)} className="text-sm font-semibold text-emerald-800 hover:underline">
+                      {t("m.finance.editObligation")}
+                    </button>
+                    <Switch
+                      checked={false}
+                      disabled={obligationUpdatingId === obligation.id}
+                      onCheckedChange={(checked) => void handleObligationUpdate(obligation.id, { enabled: checked })}
+                      aria-label={`${t("m.finance.trackObligation")} ${obligation.name}`}
+                    />
+                  </div>
+                </div>
+              ))}
+              {completedObligations.map((obligation) => (
+                <div key={obligation.id} className="rounded-xl bg-white/70 p-3 opacity-60">
+                  <p className="font-semibold text-slate-700">{obligation.name} · {t("m.finance.completed")}</p>
+                  <p className="text-xs">{t(`m.finance.category.${obligation.category}`)} · {t("m.finance.completedOn", { date: obligation.completed_at })}</p>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </section>
+
       {/* Charts Row */}
       <div className="flex flex-col gap-8">
         {/* Revenue Trend Area Chart */}
@@ -581,7 +1322,12 @@ export const FinanceTab = () => {
             </div>
             <ChartHeaderExport
               targetId="revenue-timeline-chart"
-              data={revenueByDay}
+              data={revenueByDay.map(({ dateLabel, food, drink, merchandise }) => ({
+                Date: dateLabel,
+                "Food revenue (RM)": food,
+                "Drink revenue (RM)": drink,
+                "Merchandise revenue (RM)": merchandise,
+              }))}
               fileName="revenue-timeline"
             />
           </div>
@@ -590,8 +1336,6 @@ export const FinanceTab = () => {
             label={t("m.finance.filterRevenue")}
             timeframe={timelineTimeframe}
             onTimeframeChange={setTimelineTimeframe}
-            productType={timelineProductType}
-            onProductTypeChange={setTimelineProductType}
             startDate={timelineStartDate}
             onStartDateChange={setTimelineStartDate}
             endDate={timelineEndDate}
@@ -599,24 +1343,39 @@ export const FinanceTab = () => {
           />
 
             <div className="flex-1 w-full">
-            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[260px]">
+            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[310px]">
               {revenueByDay.length === 0 || revenueByDay.every(d => d.total === 0) ? (
                 <ChartEmptyState message={t("m.noChartData", "No paid order data available for the selected filters.")} />
               ) : (
-                <div style={{ width: '100%', height: '100%' }}>
-                  <AreaChart data={revenueByDay} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} width={800} height={260}>
-                    <defs>
-                      <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                      </linearGradient>
-                    </defs>
+                <div style={{ width: '100%', height: '100%' }} aria-label={t("m.finance.chartDescription")} role="img">
+                  <LineChart data={revenueByDay} margin={{ top: 12, right: 20, left: 12, bottom: 18 }} width={800} height={310}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
-                    <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12, fontWeight: 600 }} dy={10} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12 }} />
-                    <RechartsTooltip contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                    <Area type="monotone" dataKey="total" stroke="#10b981" strokeWidth={3} fillOpacity={1} fill="url(#colorRevenue)" />
-                  </AreaChart>
+                    <XAxis
+                      dataKey="dateLabel"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12, fontWeight: 600 }}
+                      dy={8}
+                      label={{ value: t("m.finance.chartAxisDate"), position: "insideBottom", offset: -8 }}
+                    />
+                    <YAxis
+                      width={105}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }}
+                      tickFormatter={(value: number) => formatMYR(value)}
+                      label={{ value: t("m.finance.chartAxisRevenue"), angle: -90, position: "insideLeft" }}
+                    />
+                    <RechartsTooltip
+                      labelFormatter={(label) => `${t("m.finance.chartTooltipDate")}: ${label}`}
+                      formatter={(value, name) => [formatMYR(Number(value)), String(name)]}
+                      contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }}
+                    />
+                    <Legend />
+                    <Line type="monotone" dataKey="food" name={t("m.food")} stroke="#10b981" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
+                    <Line type="monotone" dataKey="drink" name={t("m.drink")} stroke="#3b82f6" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
+                    <Line type="monotone" dataKey="merchandise" name={t("m.merchandise")} stroke="#f59e0b" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
+                  </LineChart>
                 </div>
               )}
             </div>
@@ -691,10 +1450,29 @@ export const FinanceTab = () => {
                 <div style={{ width: '100%', height: '100%' }}>
                   <BarChart data={topItemsData} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }} width={800} height={Math.max(250, topItemsCount * 32)}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="rgba(0,0,0,0.05)" />
-                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12 }} />
-                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} width={140} />
-                    <RechartsTooltip cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                    <Bar dataKey="profit" name="Gross Profit (RM)" radius={[0, 4, 4, 0]} barSize={18}>
+                    <XAxis
+                      type="number"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12 }}
+                      tickFormatter={(value: number) => formatMYR(value)}
+                      label={{ value: t("m.finance.monthlyGrossProfit") + " (RM)", position: "insideBottom", offset: -3 }}
+                    />
+                    <YAxis
+                      dataKey="name"
+                      type="category"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }}
+                      width={140}
+                      label={{ value: t("m.finance.menuItemAxis"), angle: -90, position: "insideLeft" }}
+                    />
+                    <RechartsTooltip
+                      cursor={{fill: 'rgba(0,0,0,0.03)'}}
+                      formatter={(value) => [formatMYR(Number(value)), t("m.finance.monthlyGrossProfit")]}
+                      contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }}
+                    />
+                    <Bar dataKey="profit" name={`${t("m.finance.monthlyGrossProfit")} (RM)`} radius={[0, 4, 4, 0]} barSize={18}>
                       {topItemsData.map((entry, index) => {
                         const total = topItemsData.length;
                         const ratio = total <= 1 ? 1 : 1 - (index / (total - 1));
@@ -880,7 +1658,7 @@ export const FinanceTab = () => {
             
             <div className="flex-1 w-full h-[260px]">
               <div id="popularity-bi-chart" className="relative w-full h-full">
-                {orderPopularityData.length === 0 || orderPopularityData.every(d => d.dine_in === 0 && d.takeaway === 0 && d.delivery === 0 && d.counter === 0) ? (
+                {orderPopularityData.length === 0 || orderPopularityData.every(d => d.dine_in === 0 && d.takeaway === 0 && d.delivery === 0 && d.pickup === 0 && d.counter === 0) ? (
                   <ChartEmptyState message={t("m.noChartData", "No paid orders found for the selected filters.")} />
                 ) : (
                   <div style={{ width: '100%', height: '100%' }}>
@@ -892,7 +1670,8 @@ export const FinanceTab = () => {
                       <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 'bold', paddingTop: '10px' }} />
                       <Line type="monotone" dataKey="dine_in" name={t("pos.orderTypeDineIn")} stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                       <Line type="monotone" dataKey="takeaway" name={t("pos.orderTypeTakeaway")} stroke="#f59e0b" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                      <Line type="monotone" dataKey="delivery" name={`${t("pos.orderTypeDelivery")} / ${t("pos.orderTypePickup")}`} stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      <Line type="monotone" dataKey="delivery" name={t("pos.orderTypeDelivery")} stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      <Line type="monotone" dataKey="pickup" name={t("pos.orderTypePickup")} stroke="#8b5cf6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                       <Line type="monotone" dataKey="counter" name={t("pos.orderTypeCounter")} stroke="#ec4899" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                     </LineChart>
                   </div>

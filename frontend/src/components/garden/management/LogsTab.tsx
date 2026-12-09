@@ -544,7 +544,14 @@ export const LogsTab = () => {
                       <Tooltip cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
                       <Bar dataKey="count" name="Events" radius={[4, 4, 0, 0]} barSize={24}>
                         {categoryChartData.map((entry, index) => {
-                          const colors = { 'ORDER': '#10b981', 'INVENTORY': '#f97316', 'EMPLOYEE': '#3b82f6', 'SYSTEM': '#8b5cf6' };
+                          const colors = {
+                            'ORDER': '#10b981',
+                            'INVENTORY': '#f97316',
+                            'EMPLOYEE': '#3b82f6',
+                            'SYSTEM': '#8b5cf6',
+                            'FINANCE': '#0f766e',
+                            'REPORT': '#a16207',
+                          };
                           return <Cell key={`cell-${index}`} fill={colors[entry.name as keyof typeof colors] || '#6b7280'} />;
                         })}
                       </Bar>
@@ -632,6 +639,8 @@ export const LogsTab = () => {
               { value: "INVENTORY", label: t("m.logCatInventory") },
               { value: "ORDER", label: t("m.logCatOrders") },
               { value: "SYSTEM", label: t("m.logCatSystem") },
+              { value: "FINANCE", label: t("m.logCatFinance") },
+              { value: "REPORT", label: t("m.logCatReports") },
             ]}
           />
           
@@ -782,6 +791,8 @@ export const LogsTab = () => {
                         log.category === 'INVENTORY' ? 'bg-orange-100 text-orange-700' :
                         log.category === 'EMPLOYEE' ? 'bg-blue-100 text-blue-700' :
                         log.category === 'ORDER' ? 'bg-emerald-100 text-emerald-700' :
+                        log.category === 'FINANCE' ? 'bg-teal-100 text-teal-700' :
+                        log.category === 'REPORT' ? 'bg-amber-100 text-amber-700' :
                         'bg-gray-100 text-gray-700'
                       }`}>
                         {highlightText(log.category, searchQuery)}
@@ -898,6 +909,8 @@ export const LogsTab = () => {
                         selectedLog.category === 'INVENTORY' ? 'bg-orange-100 text-orange-700' :
                         selectedLog.category === 'EMPLOYEE' ? 'bg-blue-100 text-blue-700' :
                         selectedLog.category === 'ORDER' ? 'bg-emerald-100 text-emerald-700' :
+                        selectedLog.category === 'FINANCE' ? 'bg-teal-100 text-teal-700' :
+                        selectedLog.category === 'REPORT' ? 'bg-amber-100 text-amber-700' :
                         'bg-gray-100 text-gray-700'
                       }`}>
                     {selectedLog.category}

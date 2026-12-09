@@ -39,6 +39,21 @@ assume a model, width, or cutter based on an example in an old guide.
 7. In **Settings → Printer Management**, select the installed printer and submit a test
    print. Confirm the paper physically prints and check cutter behavior separately.
 8. Confirm the menu and existing data before accepting orders.
+9. In **Management → Finance**, add recurring bills or one-time reminders for rent,
+   electricity, water, gas, payroll, permits, or other planned costs. Set each next due date,
+   recurrence, reminder lead time, and whether it is included in reminders and the month-end
+   forecast. Turn off unused items; they are retained in a collapsed section.
+10. When paying a tracked bill, use **Record payment** and enter the actual amount. This adds
+    the expense to the ledger and advances the recurring due date. Do not separately enter
+    the same payment as a manual expense. The manager notification bell shows upcoming enabled
+    bills while signed in; reminders do not send email/SMS or run while the app is closed.
+11. Review the Finance month-to-date and projected month-end figures. They are estimates, not
+    audited net profit; recipe costs use current costs and salary plans are manual. Read the
+    [README finance notes](../README.md#finance-expenses-and-report-history) before using the
+    figures for accounting decisions.
+12. To review report status changes or expense audit entries, open **Management → Logs**
+    and choose **Reports** or **Finance**. These are audit events; the full daily report
+    status remains in the application's report records.
 
 ## If something fails
 
@@ -46,6 +61,10 @@ assume a model, width, or cutter based on an example in an old guide.
 - Printer setup/troubleshooting: [04-PRINTER_TROUBLESHOOTING.md](04-PRINTER_TROUBLESHOOTING.md)
 - Backups/recovery: [05-DISASTER_RECOVERY.md](05-DISASTER_RECOVERY.md)
 - Updates: [06-UPDATE_GUIDE.md](06-UPDATE_GUIDE.md)
+
+Employee PINs are six-digit convenience credentials, not substitutes for long passwords
+where stronger credentials are appropriate. Keep each PIN private, never reuse or share it,
+and ask a manager to reset it if it is forgotten or exposed.
 
 The system can perform core local-network operations without internet after setup.
 Optional email/cloud integrations and downloading updates require internet access. This

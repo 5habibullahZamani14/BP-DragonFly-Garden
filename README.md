@@ -33,6 +33,62 @@ restaurant manager signs in
 with their username and password and receives a separate manager session cookie to manage
 employees, inventory, system settings, and logs.
 
+The employee PIN is a quicker, manager-controlled sign-in method, not a stronger secret than a
+long, unique password: six digits have only one million possible combinations. Employees should
+keep their PIN private and managers should assign a different PIN to each cashier. Per-employee
+lockout and IP-based rate limiting slow online guessing, while bcrypt protects stored PIN hashes;
+neither makes a short PIN suitable for reuse or sharing. Manager accounts continue to use
+username and password authentication.
+
+## Finance, expenses, and report history
+
+The manager's **Finance** view includes customer feedback, staff-help request patterns,
+order-type popularity over time, and inventory burn-rate/restock forecasts. Forecasts use recent
+paid sales and current recipes; they are estimates, not guaranteed depletion dates.
+
+The calendar-month summary shows recorded item sales, estimated ingredient cost, estimated gross
+profit, manager-entered expenses, and an estimated result after those expenses. Paid item sales
+are grouped by order date and calculated from item quantities and recorded sale prices; service
+charges, taxes, and bill-rounding adjustments are not part of that item-sales figure. Ingredient
+cost uses the recipes and inventory unit costs configured now, not a historical cost snapshot
+from when each order was sold. Incomplete recipes or missing unit costs can understate cost.
+These are operational estimates, not an audited accounting statement or verified net profit.
+Expense entries should cover costs not already represented by the recipe-based ingredient
+estimate: recording the same ingredient purchase as an expense can count it twice. Managers can
+add or remove entries in **Finance**; both actions leave an audit event in **Management → Logs**.
+
+Daily sales report status changes are also recorded in **Management → Logs → Reports**. The
+`daily_sales_receipt_logs` table remains the authoritative report-status record; the Grand
+Archive contains transition events for discovery and audit, not a second copy of the complete
+report. Archived orders remain available to finance reporting alongside eligible live orders.
+
+### Bills, payroll plans, and reminders
+
+In **Management → Finance → Bills, payroll, and payment reminders**, add rent, electricity,
+water, gas, payroll, insurance, permits/licences, taxes, loans, or other planned costs. Set a
+one-time, monthly, quarterly, or yearly due schedule; amounts can be marked as estimates.
+The manager can edit each item and independently switch tracking, manager reminders, and
+month-end forecast inclusion on or off. Disabled and completed items are kept in a collapsed,
+lower-emphasis section rather than deleted.
+
+The manager notification tray includes enabled bills inside their reminder window. Reminders
+are refreshed at sign-in, when finance data changes, and hourly while the manager application
+is open and signed in. They are in-app reminders only: the system does not currently send
+email, SMS, push notifications, or reminders while it is shut down.
+
+Month-end projected expenses combine expenses already recorded for the month with the planned
+amounts of enabled, forecast-included obligations due by month-end. Overdue unpaid obligations
+are included. To avoid counting a bill twice, use **Record payment** on its obligation when it
+is paid; enter the actual amount. This creates a normal expense entry and advances a recurring
+schedule, or completes a one-time item. If the payment was recorded by mistake, removing its
+generated expense reverses the latest schedule occurrence and leaves an audit event. Manual
+expense entries remain available for costs that are not tracked as obligations.
+
+Payroll obligations are manually planned; they are not automatically calculated from employee
+salary or bonus records. Forecasts are only as reliable as the amounts and due dates entered.
+This feature does not initiate bank payments, verify bills, calculate tax liabilities, or
+replace bookkeeping/payroll software.
+
 ## Product scope decision
 
 The manager chatbot (DragonBot) was an optional bonus feature and has been removed from the

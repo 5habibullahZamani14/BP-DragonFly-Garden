@@ -45,6 +45,7 @@ import { DEPT_LABEL_KEYS, EMP_TYPE_LABEL_KEYS, labelForStoredValue } from "@/lib
 import { useWebSocket } from "@/lib/useWebSocket";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { formatTime12Hour } from "@/lib/timeFormat";
+import { formatMYR } from "@/lib/currency";
 
 const isPaymentCounterDepartment = (department?: string) =>
   /payment|cashier|counter/i.test(department || "");
@@ -497,9 +498,22 @@ export const EmployeesTab = () => {
                   <div style={{ width: '100%', height: '100%' }}>
                     <BarChart data={barData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={600} height={220}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
-                      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} tickFormatter={(val) => `${val / 1000}k`} />
-                      <Tooltip formatter={(value: number) => [`RM ${value.toFixed(2)}`, t("m.chartTotalSalary")]} cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
+                      <XAxis
+                        dataKey="name"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 11 }}
+                        label={{ value: t("m.finance.departmentAxis"), position: "insideBottom", offset: -4 }}
+                      />
+                      <YAxis
+                        width={110}
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 10 }}
+                        tickFormatter={(value: number) => formatMYR(value)}
+                        label={{ value: t("m.finance.salaryAxis"), angle: -90, position: "insideLeft" }}
+                      />
+                      <Tooltip formatter={(value: number) => [formatMYR(value), t("m.chartTotalSalary")]} cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
                       <Bar dataKey="totalSalary" radius={[4, 4, 0, 0]} barSize={24}>
                         {barData.map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={departmentColors[entry.deptKey] || '#94a3b8'} />
@@ -572,7 +586,7 @@ export const EmployeesTab = () => {
                             </div>
                             <div className="flex items-center gap-2">
                               <DollarSign className="h-4 w-4 text-gray-400" />
-                              <span>RM {Number(emp.salary).toFixed(2)} {emp.bonuses ? `(+ RM${emp.bonuses})` : ''}</span>
+                              <span>{formatMYR(Number(emp.salary))} {emp.bonuses ? `(+${formatMYR(Number(emp.bonuses))})` : ''}</span>
                             </div>
                             <div className="flex items-center gap-2 truncate">
                               <Phone className="h-4 w-4 text-gray-400" />

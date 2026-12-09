@@ -39,6 +39,7 @@ import {
 import { CustomerFeedbackPanel } from "./customer/CustomerFeedbackPanel";
 import { formatTimestampTime12Hour } from "@/lib/timeFormat";
 import { parseDbTimestamp } from "@/lib/parseDbTimestamp";
+import { formatMYR as formatRM } from "@/lib/currency";
 import { PetalButton } from "./PetalButton";
 import { DragonflyMark } from "./GardenAtmosphere";
 import { WingedAccent } from "./WingedAccent";
@@ -86,7 +87,6 @@ import {
   selectCustomerFeaturedItems,
 } from "@/lib/customerFeaturedSections";
 
-const formatRM = (v: number) => `RM ${(Number(v) || 0).toFixed(2)}`;
 const CUSTOMER_BOOTSTRAP_TIMEOUT_MS = 10000;
 const CUSTOMER_MAX_ITEM_QUANTITY = 1000;
 const NORMAL_MAX_ITEM_QUANTITY = 99;
@@ -1573,7 +1573,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                     ) : (
                       <>
                         <span className="font-1 text-xl sm:text-2xl font-bold text-accent">{formatRM(spotlight.price)}</span>
-                        <span className="text-[0.65rem] text-primary-foreground/50 line-through ml-2">RM {(spotlight.price * 1.2).toFixed(2)}</span>
+                        <span className="text-[0.65rem] text-primary-foreground/50 line-through ml-2">{formatRM(spotlight.price * 1.2)}</span>
                       </>
                     )}
                   </div>
@@ -2509,7 +2509,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
                         <div className="mt-1 flex flex-wrap gap-1">
                           {c.selectedOptions.map((o, i) => (
                             <span key={i} className="inline-flex items-center gap-0.5 rounded-full bg-primary/8 px-2 py-0.5 text-[0.62rem] font-medium text-primary border border-primary/20">
-                              {o.optionLabel}{o.priceDelta > 0 ? ` +RM ${o.priceDelta.toFixed(2)}` : ""}
+                              {o.optionLabel}{o.priceDelta > 0 ? ` +${formatRM(o.priceDelta)}` : ""}
                             </span>
                           ))}
                         </div>

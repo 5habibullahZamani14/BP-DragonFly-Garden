@@ -3,6 +3,7 @@ const test = require("node:test");
 
 const dbCalls = { gets: [], alls: [], runs: [] };
 let storedPrinterPreferences = {};
+let storedReceiptStatus = "printed";
 const reportFixtures = { liveOrders: [], archivedOrders: [], paymentMethods: [], payments: [] };
 const databaseModule = require.resolve("../database/db");
 require.cache[databaseModule] = {
@@ -17,7 +18,7 @@ require.cache[databaseModule] = {
     }
       dbCalls.gets.push({ sql, params });
       if (sql.includes("SELECT status FROM daily_sales_receipt_logs")) {
-        callback(null, { status: "printed" });
+        callback(null, storedReceiptStatus ? { status: storedReceiptStatus } : null);
       } else if (sql.includes("printer_preferences")) {
         callback(null, { value: JSON.stringify(storedPrinterPreferences) });
       } else {
@@ -40,6 +41,9 @@ require.cache[databaseModule] = {
     },
     run(sql, params, callback) {
       dbCalls.runs.push({ sql, params });
+      if (sql.includes("INSERT INTO daily_sales_receipt_logs")) {
+        storedReceiptStatus = params[1];
+      }
       callback.call({ changes: 1, lastID: 1 }, null);
     },
   },
@@ -75,6 +79,7 @@ test.beforeEach(() => {
   dbCalls.runs.length = 0;
   printerCalls.length = 0;
   storedPrinterPreferences = {};
+  storedReceiptStatus = "printed";
   reportFixtures.liveOrders = [];
   reportFixtures.archivedOrders = [];
   reportFixtures.paymentMethods = [];
@@ -98,8 +103,8 @@ test("allows a manager-requested reprint of an already printed report", async ()
   assert.equal(result.success, true);
   assert.equal(result.salesDate, "2026-11-26");
   assert.equal(printerCalls.length, 1);
-  assert.equal(dbCalls.runs.length, 1);
-  assert.match(dbCalls.runs[0].sql, /INSERT INTO daily_sales_receipt_logs/);
+  assert.equal(dbCalls.runs.length, 3);
+  assert.match(dbCalls.runs[1].sql, /INSERT INTO daily_sales_receipt_logs/);
 });
 
 test("manual and scheduled printing use the saved payment-grouping preference", async () => {
@@ -111,7 +116,23 @@ test("manual and scheduled printing use the saved payment-grouping preference", 
   );
 
   assert.deepEqual(printerCalls[0][2], { groupByPaymentMethod: true });
-  assert.equal(dbCalls.runs[0].params[8], 0);
+  assert.equal(dbCalls.runs[1].params[8], 0);
+});
+
+test("status transitions are written to the Grand Archive with the report date", async () => {
+  storedReceiptStatus = "missed";
+  await dailySalesReceiptService.printDailySalesReportForDate("2026-11-26", {
+    allowReprint: true,
+    actorId: "manager-1",
+    actorName: "Manager",
+  });
+
+  const audit = dbCalls.runs.find((call) => call.sql.includes("INSERT INTO grand_archive_logs"));
+  assert.ok(audit);
+  assert.equal(audit.params[0], "DAILY_SALES_REPORT_PRINTED");
+  assert.equal(audit.params[1], "manager-1");
+  assert.equal(audit.params[3], "2026-11-26");
+  assert.equal(storedReceiptStatus, "printed");
 });
 
 test("daily sales data retains live and archived payment methods for grouping", async () => {

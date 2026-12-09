@@ -313,6 +313,12 @@ router.delete("/menu/options/:optionId", deleteOption);
  * Returns financial data (revenue, costs, items sold) for the Finance Tab.
  */
 router.get("/finance", managementController.getFinanceData);
+router.get("/finance/obligation-reminders", managementController.getFinanceObligationReminders);
+router.post("/finance/obligations", managementController.createFinanceObligation);
+router.put("/finance/obligations/:id", managementController.updateFinanceObligation);
+router.post("/finance/obligations/:id/pay", managementController.payFinanceObligation);
+router.post("/finance/expenses", managementController.createFinanceExpense);
+router.delete("/finance/expenses/:id", managementController.deleteFinanceExpense);
 
 // ── System settings ───────────────────────────────────────────────────────────
 
@@ -870,7 +876,11 @@ router.post("/printers/daily-sales-report", requireManagerToken, async (req, res
     const salesDate = typeof req.body?.salesDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.body.salesDate)
       ? req.body.salesDate
       : today;
-    const result = await dailySales.printDailySalesReportForDate(salesDate, { allowReprint: salesDate === today });
+    const result = await dailySales.printDailySalesReportForDate(salesDate, {
+      allowReprint: salesDate === today,
+      actorId: req.user?.id,
+      actorName: req.user?.name,
+    });
     res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -891,7 +901,10 @@ router.get("/printers/daily-sales-report/status", requireManagerToken, async (re
 router.post("/printers/daily-sales-report/:salesDate/print", requireManagerToken, async (req, res) => {
   try {
     const dailySales = require("../services/dailySalesReceiptService");
-    const result = await dailySales.printDailySalesReportForDate(req.params.salesDate);
+    const result = await dailySales.printDailySalesReportForDate(req.params.salesDate, {
+      actorId: req.user?.id,
+      actorName: req.user?.name,
+    });
     res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -902,7 +915,7 @@ router.post("/printers/daily-sales-report/:salesDate/ignore", requireManagerToke
   try {
     const dailySales = require("../services/dailySalesReceiptService");
     const ignoredBy = req.user?.name || req.user?.id || "Manager";
-    const result = await dailySales.ignoreMissedReceipt(req.params.salesDate, String(ignoredBy));
+    const result = await dailySales.ignoreMissedReceipt(req.params.salesDate, String(ignoredBy), req.user?.id);
     res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

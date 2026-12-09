@@ -12,6 +12,7 @@ import type { ItemOption } from "@/lib/menu-data";
 import { Plus, Minus, ShoppingBag, Trash2, Clock, MapPin, Phone, User, Check, Layers, MessageSquare } from "lucide-react";
 import { safeConsoleError } from "@/lib/safeConsole";
 import { useWebSocket } from "@/lib/useWebSocket";
+import { formatMYR } from "@/lib/currency";
 
 interface PosOrderModalProps {
   isOpen: boolean;
@@ -407,7 +408,7 @@ export function PosOrderModal({ isOpen, onOpenChange, initialOrderType, menuItem
                             {item.is_sold_out ? (
                               <span className="text-red-500 text-xs font-bold uppercase">{t("customer.soldOut")}</span>
                             ) : (
-                              `RM ${item.price.toFixed(2)}`
+                              formatMYR(item.price)
                             )}
                           </span>
                         </div>
@@ -444,13 +445,13 @@ export function PosOrderModal({ isOpen, onOpenChange, initialOrderType, menuItem
                               <ul className="text-xs text-gray-400 list-disc pl-4 mt-1">
                                 {item.selectedOptions.map((opt, idx) => (
                                   <li key={idx}>
-                                    {opt.groupName}: {opt.optionLabel}{opt.priceDelta > 0 ? ` (+RM ${opt.priceDelta.toFixed(2)})` : ""}
+                                    {opt.groupName}: {opt.optionLabel}{opt.priceDelta > 0 ? ` (+${formatMYR(opt.priceDelta)})` : ""}
                                   </li>
                                 ))}
                               </ul>
                             )}
                           </div>
-                          <span className="font-medium text-gray-900 font-mono">RM {(item.effectivePrice * item.quantity).toFixed(2)}</span>
+                          <span className="font-medium text-gray-900 font-mono">{formatMYR(item.effectivePrice * item.quantity)}</span>
                         </div>
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-1 bg-gray-50 rounded-lg p-1 border">
@@ -473,11 +474,11 @@ export function PosOrderModal({ isOpen, onOpenChange, initialOrderType, menuItem
                 <div className="space-y-3 mb-6">
                   <div className="flex justify-between text-gray-500">
                     <span>{t("customer.subtotal")}</span>
-                    <span>RM {totalAmount.toFixed(2)}</span>
+                    <span>{formatMYR(totalAmount)}</span>
                   </div>
                   <div className="flex justify-between font-bold text-xl text-gray-900 pt-3 border-t">
                     <span>{t("pos.payableTotal")}</span>
-                    <span>RM {(totalAmount * 1.166).toFixed(2)} <span className="text-xs text-gray-400 font-normal">{t("pos.estTax")}</span></span>
+                    <span>{formatMYR(totalAmount * 1.166)} <span className="text-xs text-gray-400 font-normal">{t("pos.estTax")}</span></span>
                   </div>
                 </div>
                 <Button 
@@ -531,7 +532,7 @@ export function PosOrderModal({ isOpen, onOpenChange, initialOrderType, menuItem
                           <span>{opt.label}</span>
                           {opt.price_delta > 0 && (
                             <span className="text-xs text-gray-400 font-mono font-normal">
-                              +RM {opt.price_delta.toFixed(2)}
+                              +{formatMYR(opt.price_delta)}
                             </span>
                           )}
                         </button>

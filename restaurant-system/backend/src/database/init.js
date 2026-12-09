@@ -518,6 +518,58 @@ const initializeDatabase = async () => {
     )
   `);
 
+  await run(`
+    CREATE TABLE IF NOT EXISTS finance_expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_date TEXT NOT NULL,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      obligation_payment_id INTEGER,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS finance_obligations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      amount_is_estimate INTEGER NOT NULL DEFAULT 1,
+      due_date TEXT NOT NULL,
+      due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31),
+      cadence TEXT NOT NULL CHECK(cadence IN ('monthly', 'quarterly', 'yearly', 'once')),
+      reminder_days_before INTEGER NOT NULL DEFAULT 7 CHECK(reminder_days_before BETWEEN 0 AND 60),
+      enabled INTEGER NOT NULL DEFAULT 1,
+      reminders_enabled INTEGER NOT NULL DEFAULT 1,
+      forecast_enabled INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      completed_at TEXT,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS finance_obligation_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      obligation_id INTEGER NOT NULL REFERENCES finance_obligations(id) ON DELETE RESTRICT,
+      scheduled_due_date TEXT NOT NULL,
+      paid_date TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+      expense_id INTEGER NOT NULL UNIQUE REFERENCES finance_expenses(id) ON DELETE RESTRICT,
+      created_by_id TEXT,
+      created_by_name TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (obligation_id, scheduled_due_date)
+    )
+  `);
+
   /*
    * item_option_groups groups modifier choices for a menu item, e.g. "Size",
    * "Ice Level", "Spice Level". Each group can be required or optional, and
@@ -632,6 +684,7 @@ const initializeDatabase = async () => {
   await ensureColumn("orders", "created_at", "DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP");
   await ensureColumn("orders", "payment_status", "TEXT NOT NULL DEFAULT 'unpaid'");
   await ensureColumn("orders", "daily_ticket_number", "INTEGER");
+  await ensureColumn("orders", "parent_order_id", "INTEGER");
   await ensureColumn("orders", "order_type", "TEXT NOT NULL DEFAULT 'DINE_IN'");
   await ensureColumn("orders", "customer_name", "TEXT");
   await ensureColumn("orders", "customer_phone", "TEXT");
@@ -639,6 +692,7 @@ const initializeDatabase = async () => {
   await ensureColumn("orders", "delivery_address", "TEXT");
   await ensureColumn("orders", "vat_rate", "REAL NOT NULL DEFAULT 0.06");
   await ensureColumn("orders", "service_charge_rate", "REAL NOT NULL DEFAULT 0.10");
+  await ensureColumn("orders", "billing_adjustment_cents", "INTEGER NOT NULL DEFAULT 0");
    await ensureColumn("orders", "customer_archived_at", "DATETIME");
    await ensureColumn("orders", "kitchen_archived_at", "DATETIME");
    await ensureColumn("orders", "order_remarks", "TEXT");
@@ -657,6 +711,10 @@ const initializeDatabase = async () => {
 
   await ensureColumn("archived_orders", "service_charge_rate", "REAL NOT NULL DEFAULT 0.10");
   await ensureColumn("archived_orders", "daily_ticket_number", "INTEGER");
+  await ensureColumn("archived_orders", "parent_order_id", "INTEGER");
+  await ensureColumn("archived_orders", "billing_adjustment_cents", "INTEGER NOT NULL DEFAULT 0");
+
+  await ensureColumn("finance_expenses", "obligation_payment_id", "INTEGER");
 
   await ensureColumn("feedback_analysis_runs", "analysis_method", "TEXT NOT NULL DEFAULT 'rule_based'");
 
@@ -726,6 +784,9 @@ const initializeDatabase = async () => {
   await ensureIndex("idx_archived_orders_date", "archived_orders", "archived_at DESC");
   await ensureIndex("idx_orders_payment_status", "orders", "payment_status, created_at DESC");
   await ensureIndex("idx_daily_sales_receipt_status", "daily_sales_receipt_logs", "status, sales_date DESC");
+  await ensureIndex("idx_finance_expenses_date", "finance_expenses", "expense_date DESC");
+  await ensureIndex("idx_finance_obligations_due", "finance_obligations", "enabled, due_date");
+  await ensureIndex("idx_finance_obligation_payments_obligation", "finance_obligation_payments", "obligation_id, scheduled_due_date DESC");
   await ensureIndex("idx_staff_assistance_today", "staff_assistance_requests", "requested_at DESC, archived_at, acknowledged_at");
   await ensureIndex("idx_customer_feedback_created", "customer_feedback", "created_at DESC");
   await ensureIndex("idx_customer_feedback_status", "customer_feedback", "status, created_at DESC");

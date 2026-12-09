@@ -331,19 +331,59 @@ const createLog = async (category, action, actorId, actorName, targetId, targetN
 /* getFinanceData returns comprehensive financial data for the dashboard (P&L, Revenue, Cost of Goods Sold) */
 const getFinanceData = async (req, res, next) => {
   try {
-    const orders = await all("SELECT id, total_price, order_type, table_id, created_at FROM orders WHERE payment_status = 'paid' OR status = 'archived'");
+    const liveOrders = await all(
+      "SELECT id, total_price, order_type, table_id, parent_order_id, created_at FROM orders WHERE payment_status = 'paid' OR status = 'archived'"
+    );
+    const archivedRows = await all(
+      `SELECT original_order_id AS id, table_id, status, total_price, parent_order_id, created_at, payment_status, order_data
+       FROM archived_orders
+       WHERE payment_status = 'paid' OR status = 'archived'`
+    );
+    const ordersById = new Map(liveOrders.map((order) => [Number(order.id), order]));
+    const archivedItems = [];
+    for (const archived of archivedRows) {
+      let snapshot;
+      try {
+        snapshot = JSON.parse(archived.order_data);
+      } catch (error) {
+        throw new Error(`Could not read archived order #${archived.id} for finance reporting: ${error.message}`);
+      }
+      if (!snapshot || typeof snapshot !== "object") {
+        throw new Error(`Archived order #${archived.id} does not contain a valid finance snapshot.`);
+      }
+      const orderId = Number(snapshot?.id || archived.id);
+      if (ordersById.has(orderId)) continue;
+      ordersById.set(orderId, {
+        id: orderId,
+        total_price: snapshot?.total_price ?? archived.total_price,
+        order_type: snapshot?.order_type || "DINE_IN",
+        table_id: snapshot?.table_id ?? archived.table_id,
+        parent_order_id: snapshot?.parent_order_id ?? archived.parent_order_id ?? null,
+        created_at: snapshot?.created_at || archived.created_at,
+      });
+      if (!Array.isArray(snapshot?.items)) continue;
+      for (const item of snapshot.items) {
+        const quantity = Number(item.quantity);
+        const price = Number(item.price_at_order_time);
+        const menuItemId = Number(item.menu_item_id);
+        if (!Number.isSafeInteger(menuItemId) || !Number.isSafeInteger(quantity) || quantity <= 0 || !Number.isFinite(price) || price < 0) {
+          throw new Error(`Archived order #${orderId} contains invalid item data for finance reporting.`);
+        }
+        archivedItems.push({
+          order_id: orderId,
+          menu_item_id: menuItemId,
+          quantity,
+          price_at_order_time: price,
+          type: item.type || null,
+          created_at: snapshot.created_at || archived.created_at,
+        });
+      }
+    }
+    const orders = [...ordersById.values()];
     
     const items = await all(`
-      SELECT 
-        mi.id,
-        mi.name,
-        mi.price,
-        mi.type,
-        IFNULL(SUM(oi.quantity), 0) as total_sold
-      FROM menu_items mi
-      LEFT JOIN order_items oi ON mi.id = oi.menu_item_id
-      LEFT JOIN orders o ON oi.order_id = o.id AND (o.payment_status = 'paid' OR o.status = 'archived')
-      GROUP BY mi.id
+      SELECT id, name, price, type
+      FROM menu_items
     `);
 
     const ingredientCosts = await all(`
@@ -355,29 +395,45 @@ const getFinanceData = async (req, res, next) => {
       GROUP BY m.menu_item_id
     `);
 
-    const itemsWithCosts = items.map(item => {
-      const costRow = ingredientCosts.find(c => c.menu_item_id === item.id);
-      const unitCost = costRow ? costRow.item_cost : 0;
-      return {
-        ...item,
-        unit_cost: unitCost,
-        profit_margin: item.price > 0 ? ((item.price - unitCost) / item.price) * 100 : 0
-      };
-    });
-
     const orderItems = await all(`
-      SELECT 
-        oi.order_id, 
-        oi.menu_item_id, 
-        oi.quantity, 
-        oi.price_at_order_time, 
-        mi.type, 
+      SELECT
+        oi.order_id,
+        oi.menu_item_id,
+        oi.quantity,
+        oi.price_at_order_time,
+        mi.type,
         o.created_at
       FROM order_items oi
       JOIN menu_items mi ON oi.menu_item_id = mi.id
       JOIN orders o ON oi.order_id = o.id
       WHERE o.payment_status = 'paid' OR o.status = 'archived'
     `);
+    const paidOrderIds = new Set(orders.map((order) => Number(order.id)));
+    const eligibleOrderItems = orderItems.filter((item) => paidOrderIds.has(Number(item.order_id)));
+    const archivedOrderItems = archivedItems.map((item) => {
+      const menuItem = items.find((candidate) => Number(candidate.id) === item.menu_item_id);
+      return { ...item, type: item.type || menuItem?.type || null };
+    });
+    const allOrderItems = [...eligibleOrderItems, ...archivedOrderItems];
+    const soldByMenuItem = new Map();
+    allOrderItems.forEach((item) => {
+      soldByMenuItem.set(
+        Number(item.menu_item_id),
+        (soldByMenuItem.get(Number(item.menu_item_id)) || 0) + Number(item.quantity),
+      );
+    });
+
+    const itemsWithCosts = items.map(item => {
+      const costRow = ingredientCosts.find(c => c.menu_item_id === item.id);
+      const unitCost = costRow ? Number(costRow.item_cost) : 0;
+      return {
+        ...item,
+        total_sold: soldByMenuItem.get(Number(item.id)) || 0,
+        unit_cost: unitCost,
+        profit_margin: item.price > 0 ? ((item.price - unitCost) / item.price) * 100 : 0
+      };
+    });
+    const financeOrderItems = [...eligibleOrderItems, ...archivedOrderItems];
 
     const feedbacks = await all(`
       SELECT 
@@ -414,23 +470,30 @@ const getFinanceData = async (req, res, next) => {
           JOIN menu_items mi ON mii.menu_item_id = mi.id
           WHERE mii.inventory_item_id = ii.id
         ) as linked_types,
-        IFNULL(
-          (
-            SELECT SUM(oi.quantity * mii.quantity_required)
-            FROM order_items oi
-            JOIN orders o ON oi.order_id = o.id
-            JOIN menu_item_ingredients mii ON oi.menu_item_id = mii.menu_item_id
-            WHERE mii.inventory_item_id = ii.id
-              AND (o.payment_status = 'paid' OR o.status = 'archived')
-              AND o.created_at >= datetime('now', '-30 days')
-          ),
-          0
-        ) as usage_30_days
+        0 as usage_30_days
       FROM inventory_items ii
     `);
 
+    const recipeIngredients = await all(`
+      SELECT menu_item_id, inventory_item_id, quantity_required
+      FROM menu_item_ingredients
+    `);
+    const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
     const inventoryForecastNormalized = inventoryForecast.map(ii => {
-      const burnRatePerDay = ii.usage_30_days / 30;
+      const usage30Days = financeOrderItems.reduce((sum, item) => {
+        const timestamp = String(item.created_at || "");
+        const normalizedTimestamp = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)
+          ? timestamp
+          : `${timestamp.replace(" ", "T")}Z`;
+        const createdAt = new Date(normalizedTimestamp).getTime();
+        if (!Number.isFinite(createdAt) || createdAt < thirtyDaysAgo) return sum;
+        const ingredient = recipeIngredients.find((entry) =>
+          Number(entry.menu_item_id) === Number(item.menu_item_id)
+          && Number(entry.inventory_item_id) === Number(ii.id)
+        );
+        return sum + (ingredient ? Number(item.quantity) * Number(ingredient.quantity_required) : 0);
+      }, 0);
+      const burnRatePerDay = usage30Days / 30;
       const daysRemaining = burnRatePerDay > 0 ? (ii.current_stock / burnRatePerDay) : null;
       return {
         id: ii.id,
@@ -444,24 +507,539 @@ const getFinanceData = async (req, res, next) => {
       };
     });
 
-    const recipeIngredients = await all(`
-      SELECT menu_item_id, inventory_item_id, quantity_required
-      FROM menu_item_ingredients
-    `);
-
     const helpRequests = await all("SELECT table_id, requested_at FROM staff_assistance_requests");
+    const expenses = await all(`
+      SELECT id, expense_date, category, description, amount_cents, amount_cents / 100.0 AS amount,
+             obligation_payment_id, created_at
+      FROM finance_expenses
+      ORDER BY expense_date DESC, id DESC
+    `);
+    const obligations = await all(`
+      SELECT o.id, o.name, o.category, o.amount_cents, o.amount_is_estimate,
+             o.due_date, o.due_day, o.cadence, o.reminder_days_before,
+             o.enabled, o.reminders_enabled, o.forecast_enabled, o.notes,
+             o.completed_at, o.created_at, o.updated_at,
+             (SELECT p.paid_date FROM finance_obligation_payments p
+              WHERE p.obligation_id = o.id ORDER BY p.id DESC LIMIT 1) AS last_paid_date,
+             (SELECT p.amount_cents FROM finance_obligation_payments p
+              WHERE p.obligation_id = o.id ORDER BY p.id DESC LIMIT 1) AS last_paid_amount_cents
+      FROM finance_obligations o
+      ORDER BY o.enabled DESC, o.due_date ASC, o.name COLLATE NOCASE
+    `);
 
     res.json({
       orders,
       items: itemsWithCosts,
-      order_items: orderItems,
+      order_items: financeOrderItems,
       feedbacks: feedbacks,
       help_stats: helpStats,
       inventory_forecast: inventoryForecastNormalized,
       recipe_ingredients: recipeIngredients,
-      help_requests: helpRequests
+      help_requests: helpRequests,
+      expenses,
+      obligations: obligations.map((obligation) => ({
+        ...obligation,
+        amount_is_estimate: Boolean(obligation.amount_is_estimate),
+        enabled: Boolean(obligation.enabled),
+        reminders_enabled: Boolean(obligation.reminders_enabled),
+        forecast_enabled: Boolean(obligation.forecast_enabled),
+      })),
     });
   } catch (error) { next(error); }
+};
+
+const financeExpenseCategories = new Set([
+  "ingredients",
+  "utilities",
+  "electricity",
+  "water",
+  "gas",
+  "rent",
+  "payroll",
+  "licenses",
+  "insurance",
+  "maintenance",
+  "supplies",
+  "marketing",
+  "taxes",
+  "loan",
+  "other",
+]);
+
+const financeObligationCadences = new Set(["monthly", "quarterly", "yearly", "once"]);
+const validFinanceDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const parseFinanceAmountCents = (value, label = "amount") => {
+  const amount = Number(value);
+  const amountCents = Math.round(amount * 100);
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000 || Math.abs(amount * 100 - amountCents) > 1e-7) {
+    throw createHttpError(400, `Enter a ${label} greater than zero with no more than two decimal places.`);
+  }
+  return amountCents;
+};
+
+const localFinanceDate = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const nextFinanceObligationDate = (dueDate, cadence, dueDay) => {
+  const monthSteps = { monthly: 1, quarterly: 3, yearly: 12 }[cadence];
+  if (!monthSteps) return null;
+  const [year, month] = dueDate.split("-").map(Number);
+  const monthIndex = year * 12 + month - 1 + monthSteps;
+  const nextYear = Math.floor(monthIndex / 12);
+  const nextMonth = monthIndex % 12 + 1;
+  const lastDay = new Date(Date.UTC(nextYear, nextMonth, 0)).getUTCDate();
+  const nextDay = Math.min(dueDay, lastDay);
+  return `${nextYear}-${String(nextMonth).padStart(2, "0")}-${String(nextDay).padStart(2, "0")}`;
+};
+
+const validateFinanceExpense = (body) => {
+  const expenseDate = typeof body?.expense_date === "string" ? body.expense_date : "";
+  if (!validFinanceDate(expenseDate)) {
+    throw createHttpError(400, "Enter a valid expense date.");
+  }
+  if (!financeExpenseCategories.has(body?.category)) {
+    throw createHttpError(400, "Choose a valid expense category.");
+  }
+  const description = typeof body?.description === "string" ? body.description.trim() : "";
+  if (!description || description.length > 250) {
+    throw createHttpError(400, "Enter an expense description of 1 to 250 characters.");
+  }
+  const amountCents = parseFinanceAmountCents(body?.amount, "expense amount");
+  return { expenseDate, category: body.category, description, amountCents };
+};
+
+const validateFinanceObligation = (body) => {
+  const input = body && typeof body === "object" ? body : {};
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || name.length > 120) throw createHttpError(400, "Enter an obligation name of 1 to 120 characters.");
+  if (!financeExpenseCategories.has(input.category)) throw createHttpError(400, "Choose a valid obligation category.");
+  if (!validFinanceDate(input.due_date)) throw createHttpError(400, "Enter a valid next due date.");
+  if (!financeObligationCadences.has(input.cadence)) throw createHttpError(400, "Choose a valid payment schedule.");
+
+  const reminderDaysBefore = Number(input.reminder_days_before);
+  if (!Number.isInteger(reminderDaysBefore) || reminderDaysBefore < 0 || reminderDaysBefore > 60) {
+    throw createHttpError(400, "Reminder lead time must be between 0 and 60 days.");
+  }
+  for (const setting of ["amount_is_estimate", "enabled", "reminders_enabled", "forecast_enabled"]) {
+    if (typeof input[setting] !== "boolean") throw createHttpError(400, `The ${setting.replace(/_/g, " ")} setting must be on or off.`);
+  }
+
+  const notes = typeof input.notes === "string" ? input.notes.trim() : "";
+  if (notes.length > 500) throw createHttpError(400, "Notes cannot exceed 500 characters.");
+  return {
+    name,
+    category: input.category,
+    amountCents: parseFinanceAmountCents(input.amount, "planned amount"),
+    amountIsEstimate: input.amount_is_estimate ? 1 : 0,
+    dueDate: input.due_date,
+    dueDay: Number(input.due_date.slice(8, 10)),
+    cadence: input.cadence,
+    reminderDaysBefore,
+    enabled: input.enabled ? 1 : 0,
+    remindersEnabled: input.reminders_enabled ? 1 : 0,
+    forecastEnabled: input.forecast_enabled ? 1 : 0,
+    notes: notes || null,
+  };
+};
+
+const getFinanceObligations = async (req, res, next) => {
+  try {
+    const obligations = await all(`
+      SELECT id, name, category, amount_cents, amount_is_estimate, due_date, due_day,
+             cadence, reminder_days_before, enabled, reminders_enabled, forecast_enabled,
+             notes, completed_at, created_at, updated_at
+      FROM finance_obligations
+      ORDER BY enabled DESC, due_date ASC, name COLLATE NOCASE
+    `);
+    res.json(obligations.map((obligation) => ({
+      ...obligation,
+      amount_is_estimate: Boolean(obligation.amount_is_estimate),
+      enabled: Boolean(obligation.enabled),
+      reminders_enabled: Boolean(obligation.reminders_enabled),
+      forecast_enabled: Boolean(obligation.forecast_enabled),
+    })));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getFinanceObligationReminders = async (_req, res, next) => {
+  try {
+    const obligations = await all(`
+      SELECT id, name, amount_cents, due_date, reminder_days_before
+      FROM finance_obligations
+      WHERE enabled = 1 AND reminders_enabled = 1 AND completed_at IS NULL
+      ORDER BY due_date ASC
+    `);
+    res.json({ today: localFinanceDate(), obligations });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const createFinanceObligation = async (req, res, next) => {
+  let transactionOpen = false;
+  try {
+    const obligation = validateFinanceObligation(req.body);
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    const inserted = await run(
+      `INSERT INTO finance_obligations
+        (name, category, amount_cents, amount_is_estimate, due_date, due_day, cadence,
+         reminder_days_before, enabled, reminders_enabled, forecast_enabled, notes,
+         created_by_id, created_by_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        obligation.name,
+        obligation.category,
+        obligation.amountCents,
+        obligation.amountIsEstimate,
+        obligation.dueDate,
+        obligation.dueDay,
+        obligation.cadence,
+        obligation.reminderDaysBefore,
+        obligation.enabled,
+        obligation.remindersEnabled,
+        obligation.forecastEnabled,
+        obligation.notes,
+        req.user?.id || null,
+        req.user?.name || "Manager",
+      ],
+    );
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('FINANCE', 'OBLIGATION_CREATED', ?, ?, ?, ?, ?)`,
+      [
+        req.user?.id || null,
+        req.user?.name || "Manager",
+        String(inserted.lastID),
+        obligation.name,
+        JSON.stringify({
+          category: obligation.category,
+          amount_cents: obligation.amountCents,
+          due_date: obligation.dueDate,
+          cadence: obligation.cadence,
+        }),
+      ],
+    );
+    await run("COMMIT");
+    transactionOpen = false;
+    broadcastManagementEvent("LOG_UPDATE", { category: "FINANCE", action: "OBLIGATION_CREATED" });
+    broadcastManagementEvent("FINANCE_UPDATE", { obligationId: inserted.lastID });
+    res.status(201).json({ id: inserted.lastID });
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK");
+    next(error);
+  }
+};
+
+const updateFinanceObligation = async (req, res, next) => {
+  let transactionOpen = false;
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw createHttpError(400, "A valid obligation ID is required.");
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    const current = await get("SELECT * FROM finance_obligations WHERE id = ?", [id]);
+    if (!current) throw createHttpError(404, "Finance obligation not found.");
+    const input = req.body && typeof req.body === "object" ? req.body : {};
+    const merged = {
+      name: input.name ?? current.name,
+      category: input.category ?? current.category,
+      amount: input.amount ?? Number(current.amount_cents) / 100,
+      amount_is_estimate: input.amount_is_estimate ?? Boolean(current.amount_is_estimate),
+      due_date: input.due_date ?? current.due_date,
+      cadence: input.cadence ?? current.cadence,
+      reminder_days_before: input.reminder_days_before ?? current.reminder_days_before,
+      enabled: input.enabled ?? Boolean(current.enabled),
+      reminders_enabled: input.reminders_enabled ?? Boolean(current.reminders_enabled),
+      forecast_enabled: input.forecast_enabled ?? Boolean(current.forecast_enabled),
+      notes: input.notes === undefined ? current.notes || "" : input.notes,
+    };
+    const obligation = validateFinanceObligation(merged);
+    if (obligation.dueDate === current.due_date) obligation.dueDay = Number(current.due_day);
+    await run(
+      `UPDATE finance_obligations
+       SET name = ?, category = ?, amount_cents = ?, amount_is_estimate = ?, due_date = ?,
+           due_day = ?, cadence = ?, reminder_days_before = ?, enabled = ?,
+           reminders_enabled = ?, forecast_enabled = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        obligation.name,
+        obligation.category,
+        obligation.amountCents,
+        obligation.amountIsEstimate,
+        obligation.dueDate,
+        obligation.dueDay,
+        obligation.cadence,
+        obligation.reminderDaysBefore,
+        obligation.enabled,
+        obligation.remindersEnabled,
+        obligation.forecastEnabled,
+        obligation.notes,
+        id,
+      ],
+    );
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('FINANCE', 'OBLIGATION_UPDATED', ?, ?, ?, ?, ?)`,
+      [
+        req.user?.id || null,
+        req.user?.name || "Manager",
+        String(id),
+        obligation.name,
+        JSON.stringify({
+          category: obligation.category,
+          amount_cents: obligation.amountCents,
+          due_date: obligation.dueDate,
+          cadence: obligation.cadence,
+          enabled: Boolean(obligation.enabled),
+          reminders_enabled: Boolean(obligation.remindersEnabled),
+          forecast_enabled: Boolean(obligation.forecastEnabled),
+        }),
+      ],
+    );
+    await run("COMMIT");
+    transactionOpen = false;
+    broadcastManagementEvent("LOG_UPDATE", { category: "FINANCE", action: "OBLIGATION_UPDATED" });
+    broadcastManagementEvent("FINANCE_UPDATE", { obligationId: id });
+    res.json({ success: true });
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK");
+    next(error);
+  }
+};
+
+const payFinanceObligation = async (req, res, next) => {
+  let transactionOpen = false;
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw createHttpError(400, "A valid obligation ID is required.");
+    const amountCents = parseFinanceAmountCents(req.body?.amount, "payment amount");
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    const obligation = await get("SELECT * FROM finance_obligations WHERE id = ?", [id]);
+    if (!obligation) throw createHttpError(404, "Finance obligation not found.");
+    if (!obligation.enabled || obligation.completed_at) {
+      throw createHttpError(409, "Enable this obligation before recording a payment.");
+    }
+
+    const paidDate = localFinanceDate();
+    const description = `${obligation.name} payment for ${obligation.due_date}`;
+    const expense = await run(
+      `INSERT INTO finance_expenses
+        (expense_date, category, description, amount_cents, created_by_id, created_by_name)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        paidDate,
+        obligation.category,
+        description,
+        amountCents,
+        req.user?.id || null,
+        req.user?.name || "Manager",
+      ],
+    );
+    const payment = await run(
+      `INSERT INTO finance_obligation_payments
+        (obligation_id, scheduled_due_date, paid_date, amount_cents, expense_id, created_by_id, created_by_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        obligation.due_date,
+        paidDate,
+        amountCents,
+        expense.lastID,
+        req.user?.id || null,
+        req.user?.name || "Manager",
+      ],
+    );
+    await run("UPDATE finance_expenses SET obligation_payment_id = ? WHERE id = ?", [payment.lastID, expense.lastID]);
+    const nextDueDate = nextFinanceObligationDate(obligation.due_date, obligation.cadence, Number(obligation.due_day));
+    if (nextDueDate) {
+      await run(
+        "UPDATE finance_obligations SET due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [nextDueDate, id],
+      );
+    } else {
+      await run(
+        "UPDATE finance_obligations SET completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [paidDate, id],
+      );
+    }
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('FINANCE', 'OBLIGATION_PAID', ?, ?, ?, ?, ?)`,
+      [
+        req.user?.id || null,
+        req.user?.name || "Manager",
+        String(id),
+        obligation.name,
+        JSON.stringify({
+          scheduled_due_date: obligation.due_date,
+          paid_date: paidDate,
+          amount_cents: amountCents,
+          expense_id: expense.lastID,
+        }),
+      ],
+    );
+    await run("COMMIT");
+    transactionOpen = false;
+    broadcastManagementEvent("LOG_UPDATE", { category: "FINANCE", action: "OBLIGATION_PAID" });
+    broadcastManagementEvent("FINANCE_UPDATE", { obligationId: id, expenseId: expense.lastID });
+    res.status(201).json({ success: true, expense_id: expense.lastID });
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK");
+    next(error);
+  }
+};
+
+const createFinanceExpense = async (req, res, next) => {
+  let transactionOpen = false;
+  try {
+    const expense = validateFinanceExpense(req.body);
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    const inserted = await run(
+      `INSERT INTO finance_expenses
+        (expense_date, category, description, amount_cents, created_by_id, created_by_name)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        expense.expenseDate,
+        expense.category,
+        expense.description,
+        expense.amountCents,
+        req.user?.id || null,
+        req.user?.name || "Manager",
+      ],
+    );
+    const savedExpense = await get(
+      `SELECT id, expense_date, category, description, amount_cents, amount_cents / 100.0 AS amount, created_at
+       FROM finance_expenses WHERE id = ?`,
+      [inserted.lastID],
+    );
+    const details = JSON.stringify({
+      expense_date: expense.expenseDate,
+      category: expense.category,
+      description: expense.description,
+      amount: expense.amountCents / 100,
+    });
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('FINANCE', 'EXPENSE_RECORDED', ?, ?, ?, ?, ?)`,
+      [req.user?.id || null, req.user?.name || "Manager", String(inserted.lastID), expense.description, details],
+    );
+    await run("COMMIT");
+    transactionOpen = false;
+    broadcastManagementEvent("LOG_UPDATE", { category: "FINANCE", action: "EXPENSE_RECORDED" });
+    broadcastManagementEvent("FINANCE_UPDATE", { expenseId: inserted.lastID });
+    res.status(201).json(savedExpense);
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK");
+    next(error);
+  }
+};
+
+const deleteFinanceExpense = async (req, res, next) => {
+  let transactionOpen = false;
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw createHttpError(400, "A valid expense ID is required.");
+    }
+    await run("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    const expense = await get("SELECT * FROM finance_expenses WHERE id = ?", [id]);
+    if (!expense) throw createHttpError(404, "Expense record not found.");
+    let reversedPayment = null;
+    if (expense.obligation_payment_id) {
+      reversedPayment = await get(
+        `SELECT p.*, o.name, o.cadence, o.due_day, o.due_date, o.completed_at
+         FROM finance_obligation_payments p
+         JOIN finance_obligations o ON o.id = p.obligation_id
+         WHERE p.id = ? AND p.expense_id = ?`,
+        [expense.obligation_payment_id, id],
+      );
+      if (!reversedPayment) throw createHttpError(409, "This obligation payment cannot be reversed because its history is incomplete.");
+      const latestPayment = await get(
+        "SELECT id FROM finance_obligation_payments WHERE obligation_id = ? ORDER BY id DESC LIMIT 1",
+        [reversedPayment.obligation_id],
+      );
+      if (latestPayment?.id !== reversedPayment.id) {
+        throw createHttpError(409, "Only the most recent payment for this obligation can be reversed.");
+      }
+      if (reversedPayment.cadence === "once") {
+        if (!reversedPayment.completed_at) {
+          throw createHttpError(409, "This one-time obligation has changed since its payment was recorded.");
+        }
+        await run(
+          "UPDATE finance_obligations SET completed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          [reversedPayment.obligation_id],
+        );
+      } else {
+        const expectedNextDate = nextFinanceObligationDate(
+          reversedPayment.scheduled_due_date,
+          reversedPayment.cadence,
+          Number(reversedPayment.due_day),
+        );
+        if (!expectedNextDate || reversedPayment.due_date !== expectedNextDate) {
+          throw createHttpError(409, "This payment cannot be reversed because the obligation schedule has changed.");
+        }
+        await run(
+          "UPDATE finance_obligations SET due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+          [reversedPayment.scheduled_due_date, reversedPayment.obligation_id],
+        );
+      }
+      await run("DELETE FROM finance_obligation_payments WHERE id = ?", [reversedPayment.id]);
+    }
+    await run("DELETE FROM finance_expenses WHERE id = ?", [id]);
+    await run(
+      `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+       VALUES ('FINANCE', 'EXPENSE_DELETED', ?, ?, ?, ?, ?)`,
+      [
+        req.user?.id || null,
+        req.user?.name || "Manager",
+        String(id),
+        expense.description,
+        JSON.stringify({
+          expense_date: expense.expense_date,
+          category: expense.category,
+          description: expense.description,
+          amount: Number(expense.amount_cents) / 100,
+        }),
+      ],
+    );
+    if (reversedPayment) {
+      await run(
+        `INSERT INTO grand_archive_logs (category, action, actor_id, actor_name, target_id, target_name, details)
+         VALUES ('FINANCE', 'OBLIGATION_PAYMENT_REVERSED', ?, ?, ?, ?, ?)`,
+        [
+          req.user?.id || null,
+          req.user?.name || "Manager",
+          String(reversedPayment.obligation_id),
+          reversedPayment.name,
+          JSON.stringify({
+            scheduled_due_date: reversedPayment.scheduled_due_date,
+            paid_date: reversedPayment.paid_date,
+            amount_cents: reversedPayment.amount_cents,
+            expense_id: id,
+          }),
+        ],
+      );
+    }
+    await run("COMMIT");
+    transactionOpen = false;
+    broadcastManagementEvent("LOG_UPDATE", { category: "FINANCE", action: "EXPENSE_DELETED" });
+    broadcastManagementEvent("FINANCE_UPDATE", { expenseId: id });
+    res.json({ success: true });
+  } catch (error) {
+    if (transactionOpen) await run("ROLLBACK");
+    next(error);
+  }
 };
 
 /* getLogs returns audit log entries, optionally filtered by category. */
@@ -1908,6 +2486,12 @@ module.exports = {
   createLog,
   getLogs,
   getFinanceData,
+  getFinanceObligationReminders,
+  createFinanceObligation,
+  updateFinanceObligation,
+  payFinanceObligation,
+  createFinanceExpense,
+  deleteFinanceExpense,
   getSettings,
   getPublicSettings,
   updateSetting,
