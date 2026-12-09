@@ -36,6 +36,7 @@ import {
 } from "@/lib/api";
 import {
   CUSTOMER_FEATURED_SECTIONS_SETTING_KEY,
+  getDefaultCustomerFeaturedItemIds,
   normalizeCustomerFeaturedSections,
   selectCustomerFeaturedItems,
   type CustomerFeaturedSectionKey,
@@ -111,7 +112,18 @@ export function CustomerFeaturedSectionsManager({
     if (!sections) return;
     setSaving(true);
     try {
-      await updateSetting(CUSTOMER_FEATURED_SECTIONS_SETTING_KEY, sections);
+      const sectionsToSave = { ...sections };
+      for (const key of ["chef_favorites", "hot_deals", "recommended"] as const) {
+        const section = sectionsToSave[key];
+        if (section.visible && selectCustomerFeaturedItems(items, section).length === 0) {
+          const suggestedItemIds = getDefaultCustomerFeaturedItemIds(key, items);
+          if (suggestedItemIds.length > 0) {
+            sectionsToSave[key] = { ...section, item_ids: suggestedItemIds };
+          }
+        }
+      }
+      setSections(sectionsToSave);
+      await updateSetting(CUSTOMER_FEATURED_SECTIONS_SETTING_KEY, sectionsToSave);
       toast.success(t("m.customerSections.saved", "Customer page sections saved."));
     } catch (error) {
       safeConsoleError("Failed to save customer featured sections", error);
@@ -122,10 +134,15 @@ export function CustomerFeaturedSectionsManager({
   };
 
   const updateSection = (key: CustomerFeaturedSectionKey, patch: Partial<CustomerFeaturedSections[CustomerFeaturedSectionKey]>) => {
-    setSections((current) => current ? {
-      ...current,
-      [key]: { ...current[key], ...patch },
-    } : current);
+    setSections((current) => {
+      if (!current) return current;
+      const updatedSection = { ...current[key], ...patch };
+      if (patch.visible === true && selectCustomerFeaturedItems(items, updatedSection).length === 0) {
+        const suggestedItemIds = getDefaultCustomerFeaturedItemIds(key, items);
+        if (suggestedItemIds.length > 0) updatedSection.item_ids = suggestedItemIds;
+      }
+      return { ...current, [key]: updatedSection };
+    });
   };
 
   const sectionDefinitions: Array<{ key: CustomerFeaturedSectionKey; title: string; description: string }> = [

@@ -152,7 +152,32 @@ describe("customer featured section manager", () => {
       expect(mocks.updateSetting).toHaveBeenCalledWith("customer_featured_sections", {
         chef_favorites: { visible: false, item_ids: [1, 2] },
         hot_deals: { visible: true, item_ids: [] },
-        recommended: { visible: true, item_ids: [] },
+        recommended: { visible: true, item_ids: [1, 2] },
+      });
+    });
+  });
+
+  it("chooses available defaults when saving visible empty sections", async () => {
+    mocks.fetchSettings.mockResolvedValue({
+      customer_featured_sections: {
+        chef_favorites: { visible: false, item_ids: [] },
+        hot_deals: { visible: true, item_ids: [] },
+        recommended: { visible: false, item_ids: [] },
+      },
+    });
+    mocks.updateSetting.mockResolvedValue({ success: true });
+
+    render(<CustomerFeaturedSectionsManager items={items} menuLoading={false} />);
+    await screen.findAllByRole("checkbox", { name: "Garden Rice" });
+    fireEvent.click(screen.getByRole("switch", { name: "Show Chef's Favorites" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Show Picked For You / Recommended" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(mocks.updateSetting).toHaveBeenCalledWith("customer_featured_sections", {
+        chef_favorites: { visible: true, item_ids: [1] },
+        hot_deals: { visible: true, item_ids: [] },
+        recommended: { visible: true, item_ids: [1, 2] },
       });
     });
   });

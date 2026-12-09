@@ -8,7 +8,7 @@
  * Technical highlights:
  *
  *   1. Shift Management: staff sign in with their Employee ID and private
- *      six-digit PIN. The server issues the authenticated session cookie;
+ *      PIN. The server issues the authenticated session cookie;
  *      localStorage contains only non-secret display metadata.
  *
  *   2. Working Hours Enforcement: To ensure security, I added a background
@@ -42,7 +42,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Eye, EyeOff, LogOut, SplitSquareHorizontal, Bell, CheckCircle2, Plus, Minus, Trash2, AlertCircle, MessageSquare, Star } from "lucide-react";
+import { Eye, EyeOff, LogOut, SplitSquareHorizontal, Bell, CheckCircle2, Plus, Minus, Trash2, AlertCircle, MessageSquare } from "lucide-react";
 import { calculateBillTotalCents } from "@/lib/billingMath";
 import { formatMYR } from "@/lib/currency";
 import {
@@ -72,6 +72,7 @@ import { SettingsModal } from "./SettingsModal";
 import { PosOrderModal } from "./PosOrderModal";
 import { LargeOrderApprovalPanel } from "./LargeOrderApprovalPanel";
 import { MenuAvailabilityDialog } from "./MenuAvailabilityDialog";
+import { FeedbackRatingScale } from "./customer/FeedbackRatingStars";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -157,6 +158,7 @@ const releaseSessionLock = (key: string) => {
 export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) => {
   const { t } = useTranslation();
   const [loggedInEmployee, setLoggedInEmployee] = useState<Employee | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loginInputId, setLoginInputId] = useState("");
   const [loginInputPin, setLoginInputPin] = useState("");
 
@@ -184,7 +186,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [feedbackComment, setFeedbackComment] = useState("");
   const [feedbackOrder, setFeedbackOrder] = useState<PaymentOrder | null>(null);
-  const [feedbackRating, setFeedbackRating] = useState(5);
+  const [feedbackRating, setFeedbackRating] = useState<number | null>(5);
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [activeAssistanceRequest, setActiveAssistanceRequest] = useState<StaffAssistanceRequest | null>(null);
   
@@ -443,6 +445,8 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
     localStorage.removeItem("paymentCounterLogin");
     releaseSessionLock(PAYMENT_COUNTER_SESSION_LOCK_KEY);
   };
+
+  const requestLogout = () => setLogoutConfirmOpen(true);
 
   const loadData = useCallback(async () => {
     // Only load if logged in
@@ -771,7 +775,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
       const formData = new FormData();
       formData.append("sender_name", loggedInEmployee.name);
       formData.append("comment", comment);
-      formData.append("rating_app", feedbackRating.toString());
+      if (feedbackRating !== null) formData.append("rating_app", feedbackRating.toString());
       if (feedbackOrder) {
         formData.append("order_id", feedbackOrder.id.toString());
         if (feedbackOrder.table_id) {
@@ -961,7 +965,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
               </Button>
 
               <HelpModal title={t("payment.title")} sections={getPaymentHelpSections(t)} />
-              <Button variant="outline" size="sm" onClick={handleLogout} className="rounded-full">
+              <Button variant="outline" size="sm" onClick={requestLogout} className="rounded-full">
                 <LogOut className="h-4 w-4 mr-2" /> {t("payment.logout")}
               </Button>
             </div>
@@ -1567,6 +1571,23 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
         </AlertDialogContent>
       </AlertDialog>
 
+      <AlertDialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("payment.logoutConfirmTitle", "Log out?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("payment.logoutConfirmDescription", "Are you sure you want to log out of the payment-counter account?")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex justify-end gap-2">
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={handleLogout}>
+              {t("payment.logout")}
+            </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <PosOrderModal 
         isOpen={posModalOpen} 
         onOpenChange={(open) => {
@@ -1592,8 +1613,8 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
       {/* Employee Feedback Dialog */}
       <Dialog open={feedbackModalOpen} onOpenChange={setFeedbackModalOpen}>
         <DialogContent className="sm:max-w-[500px] p-6 bg-white rounded-2xl shadow-xl border-0">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold flex items-center gap-2 text-gray-800">
+          <DialogHeader className="pr-12">
+            <DialogTitle className="min-w-0 break-words text-xl font-bold flex items-center gap-2 text-gray-800">
               <MessageSquare className="h-5 w-5 text-green-600" />
               {feedbackOrder 
                 ? `${t("feedback.orderFeedback", "Order Feedback")} #${feedbackOrder.id}`
@@ -1629,24 +1650,7 @@ export const PaymentCounterView = ({ qrCode, notify }: PaymentCounterViewProps) 
 
             <div className="space-y-2">
               <Label className="text-gray-700 font-semibold">{t("feedback.ratingApp", "Rate App Experience")}</Label>
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <button
-                    key={star}
-                    type="button"
-                    onClick={() => setFeedbackRating(star)}
-                    className="p-1 transition-transform hover:scale-110 active:scale-95"
-                  >
-                    <Star 
-                      className={`w-8 h-8 ${
-                        star <= feedbackRating 
-                          ? "fill-yellow-400 text-yellow-400" 
-                          : "text-gray-200 fill-gray-200"
-                      }`} 
-                    />
-                  </button>
-                ))}
-              </div>
+              <FeedbackRatingScale value={feedbackRating} onChange={setFeedbackRating} />
             </div>
 
             <div className="space-y-2">

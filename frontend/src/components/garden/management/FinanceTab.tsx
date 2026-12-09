@@ -1343,23 +1343,23 @@ export const FinanceTab = () => {
           />
 
             <div className="flex-1 w-full">
-            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[310px]">
+            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[300px]">
               {revenueByDay.length === 0 || revenueByDay.every(d => d.total === 0) ? (
                 <ChartEmptyState message={t("m.noChartData", "No paid order data available for the selected filters.")} />
               ) : (
                 <div style={{ width: '100%', height: '100%' }} aria-label={t("m.finance.chartDescription")} role="img">
-                  <LineChart data={revenueByDay} margin={{ top: 12, right: 20, left: 12, bottom: 18 }} width={800} height={310}>
+                  <LineChart data={revenueByDay} margin={{ top: 12, right: 20, left: 28, bottom: 32 }} width={800} height={300}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                     <XAxis
                       dataKey="dateLabel"
                       axisLine={false}
                       tickLine={false}
                       tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12, fontWeight: 600 }}
-                      dy={8}
-                      label={{ value: t("m.finance.chartAxisDate"), position: "insideBottom", offset: -8 }}
+                      dy={4}
+                      label={{ value: t("m.finance.chartAxisDate"), position: "insideBottom", offset: -12 }}
                     />
                     <YAxis
-                      width={105}
+                      width={110}
                       axisLine={false}
                       tickLine={false}
                       tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }}
@@ -1371,11 +1371,15 @@ export const FinanceTab = () => {
                       formatter={(value, name) => [formatMYR(Number(value)), String(name)]}
                       contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }}
                     />
-                    <Legend />
                     <Line type="monotone" dataKey="food" name={t("m.food")} stroke="#10b981" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
                     <Line type="monotone" dataKey="drink" name={t("m.drink")} stroke="#3b82f6" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
                     <Line type="monotone" dataKey="merchandise" name={t("m.merchandise")} stroke="#f59e0b" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 6 }} />
                   </LineChart>
+                  <div aria-label={t("m.finance.chartLegend", "Chart legend")} className="flex flex-wrap justify-center gap-x-6 gap-y-2 pt-3 text-xs font-semibold text-foreground/70">
+                    <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="h-0.5 w-5 rounded bg-emerald-500" />{t("m.food")}</span>
+                    <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="h-0.5 w-5 rounded bg-blue-500" />{t("m.drink")}</span>
+                    <span className="inline-flex items-center gap-2"><span aria-hidden="true" className="h-0.5 w-5 rounded bg-amber-500" />{t("m.merchandise")}</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -1443,12 +1447,12 @@ export const FinanceTab = () => {
           />
 
           <div className="flex flex-col">
-            <div id="top-profit-drivers-chart" className="relative w-full" style={{ height: Math.max(250, topItemsCount * 32) }}>
+            <div id="top-profit-drivers-chart" className="relative w-full" style={{ height: Math.max(300, topItemsCount * 32 + 64) }}>
               {topItemsData.length === 0 || topItemsData.every(d => d.profit === 0) ? (
                 <ChartEmptyState message={t("m.noChartData", "No paid order data available for the selected filters.")} />
               ) : (
                 <div style={{ width: '100%', height: '100%' }}>
-                  <BarChart data={topItemsData} layout="vertical" margin={{ top: 0, right: 20, left: 20, bottom: 0 }} width={800} height={Math.max(250, topItemsCount * 32)}>
+                  <BarChart data={topItemsData} layout="vertical" margin={{ top: 8, right: 24, left: 26, bottom: 40 }} width={800} height={Math.max(300, topItemsCount * 32 + 64)}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="rgba(0,0,0,0.05)" />
                     <XAxis
                       type="number"
@@ -1456,7 +1460,7 @@ export const FinanceTab = () => {
                       tickLine={false}
                       tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 12 }}
                       tickFormatter={(value: number) => formatMYR(value)}
-                      label={{ value: t("m.finance.monthlyGrossProfit") + " (RM)", position: "insideBottom", offset: -3 }}
+                      label={{ value: t("m.finance.monthlyGrossProfit") + " (RM)", position: "insideBottom", offset: -10 }}
                     />
                     <YAxis
                       dataKey="name"
@@ -1534,13 +1538,13 @@ export const FinanceTab = () => {
               onEndDateChange={setFeedbackEndDate}
             />
             
-            <div className="flex-1 w-full h-[220px]">
+            <div className="flex-1 w-full h-[260px]">
               <div id="feedback-bi-chart" className="relative w-full h-full">
                 {feedbackChartData.length === 0 || feedbackChartData.every(d => d.rating === 0) ? (
                   <ChartEmptyState message={t("m.noChartData", "No feedback ratings recorded for the selected filters.")} />
                 ) : (
                   <div style={{ width: '100%', height: '100%' }}>
-                    <BarChart data={feedbackChartData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={800} height={220}>
+                    <BarChart data={feedbackChartData} margin={{ top: 10, right: 18, left: 12, bottom: 26 }} width={800} height={260}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                       <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} />
                       <YAxis domain={[0, 5]} axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} />
@@ -1598,13 +1602,13 @@ export const FinanceTab = () => {
               onEndDateChange={setAssistanceEndDate}
             />
             
-            <div className="flex-1 w-full h-[220px]">
+            <div className="flex-1 w-full h-[260px]">
               <div id="assistance-bi-chart" className="relative w-full h-full">
                 {helpRequestsData.length === 0 || helpRequestsData.every(d => d.count === 0) ? (
                   <ChartEmptyState message={t("m.noChartData", "No staff assistance requests recorded for the selected filters.")} />
                 ) : (
                   <div style={{ width: '100%', height: '100%' }}>
-                    <BarChart data={helpRequestsData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={800} height={220}>
+                    <BarChart data={helpRequestsData} margin={{ top: 10, right: 18, left: 12, bottom: 26 }} width={800} height={260}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                       <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} />
                       <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} />
@@ -1656,18 +1660,18 @@ export const FinanceTab = () => {
               onEndDateChange={setPopularityEndDate}
             />
             
-            <div className="flex-1 w-full h-[260px]">
+            <div className="flex-1 w-full h-[300px]">
               <div id="popularity-bi-chart" className="relative w-full h-full">
                 {orderPopularityData.length === 0 || orderPopularityData.every(d => d.dine_in === 0 && d.takeaway === 0 && d.delivery === 0 && d.pickup === 0 && d.counter === 0) ? (
                   <ChartEmptyState message={t("m.noChartData", "No paid orders found for the selected filters.")} />
                 ) : (
                   <div style={{ width: '100%', height: '100%' }}>
-                    <LineChart data={orderPopularityData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={800} height={260}>
+                    <LineChart data={orderPopularityData} margin={{ top: 10, right: 18, left: 12, bottom: 16 }} width={800} height={300}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                       <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} />
                       <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} />
                       <RechartsTooltip contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                      <Legend wrapperStyle={{ fontSize: '12px', fontWeight: 'bold', paddingTop: '10px' }} />
+                      <Legend verticalAlign="bottom" height={32} wrapperStyle={{ fontSize: '12px', fontWeight: 'bold', paddingTop: '8px' }} />
                       <Line type="monotone" dataKey="dine_in" name={t("pos.orderTypeDineIn")} stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                       <Line type="monotone" dataKey="takeaway" name={t("pos.orderTypeTakeaway")} stroke="#f59e0b" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
                       <Line type="monotone" dataKey="delivery" name={t("pos.orderTypeDelivery")} stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />

@@ -433,13 +433,13 @@ export const InventoryTab = ({
                 onTertiaryChange={setHealthLowStockOnly}
                 tertiaryOptions={lowStockFilterOptions}
               />
-              <div className="flex-1 w-full h-[220px]">
+              <div className="flex-1 w-full h-[250px]">
                 <div id="inv-health-chart" className="relative w-full h-full">
                   {healthData.length === 0 || healthData.every(d => d.percent === 0) ? (
                     <ChartEmptyState message={t("m.noChartData", "No inventory items match the selected filters.")} />
                   ) : (
                     <div style={{ width: '100%', height: '100%' }}>
-                      <BarChart data={healthData.slice(0, 15)} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 10 }} width={800} height={220}>
+                      <BarChart data={healthData.slice(0, 15)} layout="vertical" margin={{ top: 5, right: 30, left: 20, bottom: 24 }} width={800} height={250}>
                         <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} />
                         <XAxis type="number" domain={[0, 100]} tickFormatter={(val) => `${val}%`} />
                         <YAxis dataKey="name" type="category" width={180} tick={{ fontSize: 12 }} />
@@ -481,15 +481,15 @@ export const InventoryTab = ({
                 onSecondaryChange={setComplexityLimit}
                 secondaryOptions={complexityLimitOptions}
               />
-              <div className="flex-1 w-full h-[220px] overflow-x-auto overflow-y-hidden">
+              <div className="flex-1 w-full h-[320px] overflow-x-auto overflow-y-hidden">
                 <div id="menu-complexity-chart" className="relative w-full h-full" style={{ minWidth: 'fit-content' }}>
                   {menuComplexityData.length === 0 || menuComplexityData.every(d => d.ingredientsCount === 0) ? (
                     <ChartEmptyState message={t("m.noChartData", "No menu items available to display.")} />
                   ) : (
                     <div style={{ width: '100%', height: '100%', minWidth: Math.max(800, menuComplexityData.length * 80) }}>
-                      <BarChart data={menuComplexityData} margin={{ top: 20, right: 30, left: 0, bottom: 80 }} width={Math.max(800, menuComplexityData.length * 80)} height={220}>
+                      <BarChart data={menuComplexityData} margin={{ top: 20, right: 30, left: 0, bottom: 120 }} width={Math.max(800, menuComplexityData.length * 80)} height={320}>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="name" height={100} interval={0} tick={<ChartTickWrap wordsPerLine={4} fontSize={12} textAnchor="end" />} />
+                        <XAxis dataKey="name" height={120} interval={0} tick={<ChartTickWrap wordsPerLine={4} fontSize={12} textAnchor="end" />} />
                         <YAxis allowDecimals={false} />
                         <Tooltip formatter={(value: number) => [value, t("m.chartIngredients")]} cursor={{ fill: 'transparent' }} />
                         <Bar dataKey="ingredientsCount" fill="#f97316" radius={[4, 4, 0, 0]} barSize={24} />

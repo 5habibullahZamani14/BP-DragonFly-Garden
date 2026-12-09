@@ -1,5 +1,9 @@
 const { redactText } = require("../middleware/secretRedaction");
 
+const isNonActionableResizeObserverIssue = (issue) =>
+  issue.source === "Manager interface runtime error" &&
+  /\bResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\b/i.test(issue.message);
+
 const createManagerIssueService = (db) => {
   let broadcast = () => {};
 
@@ -85,7 +89,12 @@ const createManagerIssueService = (db) => {
         (error, result) => error ? reject(error) : resolve(result)
       );
     });
-    return rows.map(mapIssue);
+    return rows
+      .filter((row) => !isNonActionableResizeObserverIssue({
+        source: row.source,
+        message: row.message,
+      }))
+      .map(mapIssue);
   };
 
   const acknowledgeManagerIssue = async (id) => {

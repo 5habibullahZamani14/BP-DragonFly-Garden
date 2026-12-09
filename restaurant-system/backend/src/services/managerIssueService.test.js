@@ -39,7 +39,13 @@ test("persists, deduplicates, acknowledges, and reopens manager issues", async (
       message: "Printer is offline",
       actionTab: "settings",
     });
-    assert.equal(events.length, 1);
+    await service.reportManagerIssue({
+      fingerprint: "manager-interface:runtime_error",
+      source: "Manager interface runtime error",
+      message: "ResizeObserver loop completed with undelivered notifications.",
+      actionTab: "logs",
+    });
+    assert.equal(events.length, 2);
 
     let activeIssues = await service.listManagerIssues();
     assert.equal(activeIssues.length, 1);
@@ -59,7 +65,7 @@ test("persists, deduplicates, acknowledges, and reopens manager issues", async (
     activeIssues = await service.listManagerIssues();
     assert.equal(activeIssues.length, 1);
     assert.equal(activeIssues[0].occurrenceCount, 3);
-    assert.equal(events.length, 3);
+    assert.equal(events.length, 4);
   } finally {
     await new Promise((resolve, reject) => {
       db.close((error) => error ? reject(error) : resolve());

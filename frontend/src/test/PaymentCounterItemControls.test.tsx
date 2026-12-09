@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PaymentCounterView } from "@/components/garden/PaymentCounterView";
 import type { PaymentOrder } from "@/lib/api";
 
 const apiMocks = vi.hoisted(() => ({
   getPaymentCounterSession: vi.fn(),
+  logoutPaymentCounter: vi.fn(),
   fetchUnpaidOrders: vi.fn(),
   fetchPaidOrders: vi.fn(),
   fetchPaymentMethods: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api")>(),
   getPaymentCounterSession: apiMocks.getPaymentCounterSession,
+  logoutPaymentCounter: apiMocks.logoutPaymentCounter,
   fetchUnpaidOrders: apiMocks.fetchUnpaidOrders,
   fetchPaidOrders: apiMocks.fetchPaidOrders,
   fetchPaymentMethods: apiMocks.fetchPaymentMethods,
@@ -82,6 +84,7 @@ describe("PaymentCounterView item controls", () => {
       success: true,
       employee: { id: "cashier-1", name: "Cashier" },
     });
+    apiMocks.logoutPaymentCounter.mockResolvedValue({ success: true });
     apiMocks.fetchUnpaidOrders.mockResolvedValue([order]);
     apiMocks.fetchPaidOrders.mockResolvedValue([]);
     apiMocks.fetchPaymentMethods.mockResolvedValue([]);
@@ -135,5 +138,31 @@ describe("PaymentCounterView item controls", () => {
       expect(screen.queryByText("payment.outsideWorking")).not.toBeInTheDocument();
     });
     expect(screen.queryByText("Working time")).not.toBeInTheDocument();
+  });
+
+  it("requires confirmation before logging out the payment counter", async () => {
+    render(<PaymentCounterView qrCode="test-qr" notify={notify} />);
+
+    await screen.findByText("Cashier");
+    fireEvent.click(screen.getByRole("button", { name: "payment.logout" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("payment.logoutConfirmDescription");
+    expect(apiMocks.logoutPaymentCounter).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "payment.logout" }));
+    await waitFor(() => expect(apiMocks.logoutPaymentCounter).toHaveBeenCalledOnce());
+  });
+
+  it("uses the shared feedback stars and lets employees clear an optional rating", async () => {
+    render(<PaymentCounterView qrCode="test-qr" notify={notify} />);
+
+    await screen.findByText("Cashier");
+    fireEvent.click(screen.getByTitle("payment.sendGeneralFeedback"));
+
+    const fiveStarRating = await screen.findByRole("button", { name: "Rate 5 stars" });
+    expect(fiveStarRating).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(fiveStarRating);
+    expect(fiveStarRating).toHaveAttribute("aria-pressed", "false");
   });
 });

@@ -19,6 +19,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const isFeaturedMenuItemAvailable = (item: Pick<MenuItem, "is_available" | "is_sold_out">) =>
   item.is_available && item.is_sold_out !== true;
 
+export const getDefaultCustomerFeaturedItemIds = (
+  key: CustomerFeaturedSectionKey,
+  items: MenuItem[],
+): number[] => {
+  const availableItems = items.filter(isFeaturedMenuItemAvailable);
+  if (key === "chef_favorites") {
+    const popularItems = availableItems.filter((item) => item.is_popular);
+    return (popularItems.length > 0 ? popularItems : availableItems).slice(0, 1).map((item) => item.id);
+  }
+  if (key === "hot_deals") {
+    return availableItems.filter((item) => item.is_promo).map((item) => item.id);
+  }
+  const picturedItems = availableItems.filter((item) => Boolean(item.image_url));
+  return (picturedItems.length > 0 ? picturedItems : availableItems).slice(0, 6).map((item) => item.id);
+};
+
 export const normalizeCustomerFeaturedSections = (
   value: unknown,
   items: MenuItem[],
@@ -32,19 +48,18 @@ export const normalizeCustomerFeaturedSections = (
     }
   }
   const storedSections = isRecord(storedValue) ? storedValue : {};
-  const availableItems = items.filter(isFeaturedMenuItemAvailable);
   const defaults: CustomerFeaturedSections = {
     chef_favorites: {
       visible: true,
-      item_ids: availableItems.filter((item) => item.is_popular).slice(0, 1).map((item) => item.id),
+      item_ids: getDefaultCustomerFeaturedItemIds("chef_favorites", items),
     },
     hot_deals: {
       visible: true,
-      item_ids: availableItems.filter((item) => item.is_promo).map((item) => item.id),
+      item_ids: getDefaultCustomerFeaturedItemIds("hot_deals", items),
     },
     recommended: {
       visible: true,
-      item_ids: availableItems.filter((item) => Boolean(item.image_url)).slice(0, 6).map((item) => item.id),
+      item_ids: getDefaultCustomerFeaturedItemIds("recommended", items),
     },
   };
   const knownItemIds = new Set(items.map((item) => item.id));

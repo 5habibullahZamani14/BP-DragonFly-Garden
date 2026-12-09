@@ -49,8 +49,18 @@ import { formatMYR } from "@/lib/currency";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Bell, AlertTriangle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { getRestartRecoveryUrl, notifyServerShutdownRequested } from "@/lib/useServerConnectionNotice";
 import { isStaleAssetLoadError } from "@/lib/staleAssetErrors";
+import { isResizeObserverLoopWarning } from "@/lib/resizeObserverWarnings";
 
 interface ManagementViewProps {
   qrCode: string;
@@ -136,6 +146,7 @@ const releaseSessionLock = (key: string) => {
 export const ManagementView = ({ notify }: ManagementViewProps) => {
   const { t } = useTranslation();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [shouldFlash, setShouldFlash] = useState(false);
   const flashTriggeredRef = useRef(false);
   const [loginId, setLoginId] = useState("");
@@ -510,6 +521,8 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
     releaseSessionLock(MANAGER_SESSION_LOCK_KEY);
   };
 
+  const requestLogout = () => setLogoutConfirmOpen(true);
+
   const handleConfirmShutdown = async () => {
     setShutdownPending(true);
     try {
@@ -575,7 +588,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
     if (!isLoggedIn) return;
 
     const reportClientIssue = (kind: "runtime_error" | "unhandled_rejection", message: string) => {
-      if (isStaleAssetLoadError(message)) return;
+      if (isStaleAssetLoadError(message) || isResizeObserverLoopWarning(message)) return;
 
       void fetch("/management/system-issues/client", {
         method: "POST",
@@ -883,7 +896,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
               </span>
             </Button>
             <HelpModal title={t("manager.helpTitle")} sections={getManagerHelpSections(t)} version={appVersion || "v1.0.0.0 Beta"} />
-            <Button variant="outline" size="sm" onClick={handleLogout} className="rounded-full">
+            <Button variant="outline" size="sm" onClick={requestLogout} className="rounded-full">
               <LogOut className="h-4 w-4 mr-2" /> {t("manager.logout")}
             </Button>
           </div>
@@ -1093,6 +1106,22 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
           {activeTab === "feedback" && <FeedbackTab notify={notify} />}
         </Suspense>
       </div>
+      <AlertDialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("manager.logoutConfirmTitle", "Log out?")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("manager.logoutConfirmDescription", "Are you sure you want to log out of the manager account?")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex justify-end gap-2">
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={handleLogout}>
+              {t("manager.logout")}
+            </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

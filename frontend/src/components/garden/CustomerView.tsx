@@ -687,7 +687,16 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   useEffect(() => {
     const el = document.getElementById("main-scroll");
     if (!el) return;
-    const onScroll = () => setHeaderCollapsed(el.scrollTop > 40);
+    const collapseAt = 40;
+    const expandAt = 24;
+    const minimumScrollRange = 80;
+    const onScroll = () => {
+      const maxScrollTop = el.scrollHeight - el.clientHeight;
+      setHeaderCollapsed((collapsed) => {
+        if (collapsed) return el.scrollTop > expandAt;
+        return maxScrollTop > minimumScrollRange && el.scrollTop > collapseAt;
+      });
+    };
     onScroll();
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);

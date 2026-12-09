@@ -4,6 +4,7 @@ import { ManagementView } from "@/components/garden/ManagementView";
 
 const apiMocks = vi.hoisted(() => ({
   getManagerSession: vi.fn(),
+  logoutManager: vi.fn(),
   checkSystemVersion: vi.fn(),
   fetchInventory: vi.fn(),
   fetchFinanceObligationReminders: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/lib/api", () => ({
   managerAuth: vi.fn(),
-  logoutManager: vi.fn(),
+  logoutManager: apiMocks.logoutManager,
   getManagerSession: apiMocks.getManagerSession,
   sendPasswordResetEmail: vi.fn(),
   fetchInventory: apiMocks.fetchInventory,
@@ -60,6 +61,7 @@ describe("ManagementView server controls", () => {
       name: "Test Manager",
     });
     apiMocks.checkSystemVersion.mockResolvedValue({ version: "test" });
+    apiMocks.logoutManager.mockResolvedValue({ success: true });
     apiMocks.fetchInventory.mockResolvedValue([]);
     apiMocks.fetchFinanceObligationReminders.mockResolvedValue({ today: "2026-12-09", obligations: [] });
     apiMocks.requestSystemShutdown.mockResolvedValue({ success: true });
@@ -131,5 +133,17 @@ describe("ManagementView server controls", () => {
     fireEvent.click(screen.getByTitle("manager.notifications"));
     expect(await screen.findByText("manager.financeObligation.title")).toBeInTheDocument();
     expect(screen.getByText("manager.financeObligation.message")).toBeInTheDocument();
+  });
+
+  it("requires confirmation before logging out the manager", async () => {
+    await renderManager();
+    fireEvent.click(screen.getByRole("button", { name: "manager.logout" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("manager.logoutConfirmDescription");
+    expect(apiMocks.logoutManager).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "manager.logout" }));
+    await waitFor(() => expect(apiMocks.logoutManager).toHaveBeenCalledOnce());
   });
 });

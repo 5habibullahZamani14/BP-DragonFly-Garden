@@ -80,7 +80,7 @@ describe("customer ordering startup", () => {
       option_groups: [],
     }]);
 
-    expect(await screen.findByText("Quick-to-load soup")).toBeInTheDocument();
+    expect(await screen.findAllByText("Quick-to-load soup")).not.toHaveLength(0);
   });
 
   it("opens the customer guide from navigation and filters topics by their help content", async () => {
@@ -159,7 +159,7 @@ describe("customer ordering startup", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load the menu");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByText("Recovered menu item")).toBeInTheDocument();
+    expect(await screen.findAllByText("Recovered menu item")).not.toHaveLength(0);
   });
 
   it("keeps table verification failures visible with an in-page retry", async () => {
@@ -220,19 +220,18 @@ describe("customer ordering startup", () => {
       />,
     );
 
-    const recommendedCardHeading = (await screen.findAllByRole("heading", { name: "Ah Ma Curry" }))[0];
-    const recommendedCard = recommendedCardHeading.closest("article");
-    if (!recommendedCard) throw new Error("Recommended menu card was not rendered.");
+    const recommendedHeading = await screen.findByRole("heading", { name: "Recommended" });
+    const recommendedCards = recommendedHeading.closest(".section-head")?.nextElementSibling;
+    if (!(recommendedCards instanceof HTMLElement)) throw new Error("Recommended menu cards were not rendered.");
 
-    const addButton = within(recommendedCard).getByRole("button", { name: "Add Ah Ma Curry" });
+    const addButton = within(recommendedCards).getByRole("button", { name: "Add Ah Ma Curry" });
     fireEvent.click(addButton);
     fireEvent.click(addButton);
     fireEvent.click(addButton);
 
     await waitFor(() => {
-      expect(screen.getAllByRole("status", { name: "3 in cart" })).toHaveLength(2);
+      expect(within(recommendedCards).getByRole("status", { name: "3 in cart" })).toHaveTextContent("3");
     });
-    expect(within(recommendedCard).getByRole("status", { name: "3 in cart" })).toHaveTextContent("3");
   });
 
   it("allows a bounded direct quantity entry for exceptional-order review", async () => {
@@ -358,8 +357,8 @@ describe("customer ordering startup", () => {
     mocks.fetchPublicSettings
       .mockResolvedValueOnce({
         customer_featured_sections: {
-          chef_favorites: { visible: false, item_ids: [] },
-          hot_deals: { visible: false, item_ids: [] },
+          chef_favorites: { visible: true, item_ids: [42] },
+          hot_deals: { visible: true, item_ids: [42] },
           recommended: { visible: true, item_ids: [42] },
         },
       })
@@ -379,6 +378,8 @@ describe("customer ordering startup", () => {
       />,
     );
 
+    expect(await screen.findByRole("heading", { name: "Chef's Favorites" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Hot Deals" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Recommended" })).toBeInTheDocument();
     const settingsUpdateHandler = mocks.useWebSocket.mock.calls[0]?.[1] as
       | ((event: { type: "SETTINGS_UPDATE"; payload: { key: string } }) => void)
@@ -393,9 +394,52 @@ describe("customer ordering startup", () => {
     });
 
     await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Chef's Favorites" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Hot Deals" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Recommended" })).not.toBeInTheDocument();
     });
     expect(mocks.fetchPublicSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the sticky header stable when the remaining scroll range is short", async () => {
+    mocks.fetchMenu.mockResolvedValue([]);
+    mocks.fetchTable.mockReturnValue(new Promise(() => {}));
+    mocks.fetchPublicSettings.mockResolvedValue({});
+    mocks.fetchCategories.mockResolvedValue([]);
+    mocks.fetchPublicPatterns.mockResolvedValue([]);
+
+    render(
+      <CustomerView
+        qrCode={`table-${"f".repeat(64)}`}
+        tableStorageKey={`table-${"f".repeat(64)}`}
+        notify={vi.fn()}
+      />,
+    );
+    await screen.findByRole("button", { name: "Help" });
+
+    const scrollElement = document.getElementById("main-scroll");
+    const stickyHeader = document.getElementById("customer-sticky-header");
+    if (!scrollElement || !stickyHeader) throw new Error("Customer scroll area or sticky header was not rendered.");
+    let scrollHeight = 560;
+    Object.defineProperty(scrollElement, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(scrollElement, "scrollHeight", {
+      configurable: true,
+      get: () => scrollHeight,
+    });
+
+    scrollElement.scrollTop = 50;
+    fireEvent.scroll(scrollElement);
+    expect(stickyHeader.className).toContain("pt-4 pb-3");
+
+    scrollHeight = 610;
+    fireEvent.scroll(scrollElement);
+    await waitFor(() => expect(stickyHeader.className).toContain("pt-2 pb-2"));
+
+    scrollHeight = 560;
+    scrollElement.scrollTop = 60;
+    fireEvent.scroll(scrollElement);
+    fireEvent.scroll(scrollElement);
+    expect(stickyHeader.className).toContain("pt-2 pb-2");
   });
 
   it("sorts the customer menu by item name in ascending and descending order", async () => {

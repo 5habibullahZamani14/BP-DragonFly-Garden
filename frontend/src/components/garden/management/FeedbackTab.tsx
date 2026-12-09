@@ -685,7 +685,8 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
                       <p className="font-medium truncate">{fb.sender_name}</p>
                       <p className="text-sm text-gray-500 truncate">{fb.comment}</p>
                       <p className="text-xs text-gray-400 mt-0.5">
-                        {fb.table_number || "—"} · {formatDateTime12Hour(fb.created_at)}
+                        {fb.table_number && <>{t("manager.feedback.table")}: {fb.table_number} · </>}
+                        {t("manager.feedback.submittedAt", "Submitted")}: {formatDateTime12Hour(fb.created_at)}
                       </p>
                     </div>
                     <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />
@@ -698,18 +699,23 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
       </Card>
 
       <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-6 pt-8">
           {selected && (
             <>
-              <DialogHeader>
-                <DialogTitle>{selected.sender_name}</DialogTitle>
+              <DialogHeader className="pr-12">
+                <DialogTitle className="break-words">{selected.sender_name}</DialogTitle>
                 <DialogDescription className="sr-only">
                   {t("manager.feedback.selectedFeedbackDetails")}
                 </DialogDescription>
+                <p className="text-xs text-muted-foreground">
+                  <strong>{t("manager.feedback.submittedAt", "Submitted")}:</strong>{" "}
+                  {formatDateTime12Hour(selected.created_at)}
+                </p>
               </DialogHeader>
               <div className="space-y-3 text-sm">
+                <p><strong>{t("manager.feedback.submittedBy", "Submitted by")}:</strong> {selected.sender_name}</p>
                 {selected.sender_email && <p><strong>{t("manager.feedback.email")}:</strong> {selected.sender_email}</p>}
-                <p><strong>{t("manager.feedback.table")}:</strong> {selected.table_number || "—"}</p>
+                {selected.table_number && <p><strong>{t("manager.feedback.table")}:</strong> {selected.table_number}</p>}
                 <p className="whitespace-pre-wrap">{selected.comment}</p>
 
                 <div className="grid grid-cols-2 gap-2">

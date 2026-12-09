@@ -7,15 +7,11 @@
  *
  * Key features:
  *
- *   1. Activity Visualization: I added a stacked bar chart to show
- *      the volume of activity across categories (Employee, Inventory, 
- *      Order, System). This helps managers spot unusual spikes in activity.
- *
- *   2. Audit Trail: The table provides a granular view of every change.
+ *   1. Audit Trail: The table provides a granular view of every change.
  *      I implemented category filters so managers can focus on specific
  *      areas (e.g. only looking at inventory stock-outs).
  *
- *   3. Data Portability: I implemented a CSV export function that 
+ *   2. Data Portability: I implemented a CSV export function that
  *      dynamically parses the current log view into a downloadable file. 
  *      This is essential for the restaurant's end-of-month reporting 
  *      and compliance.
@@ -29,15 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { fetchLogs } from "@/lib/api";
 import type { LogEntry } from "@/lib/api";
-import { FileText, Download, Activity, Search, Clock, PieChart, TrendingUp, Brain } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from "recharts";
-import ChartCardFooter from "@/components/ui/ChartCardFooter";
-import ChartHeaderExport from "@/components/ui/ChartHeaderExport";
-import ChartEmptyState from "@/components/ui/ChartEmptyState";
+import { FileText, Download, Search } from "lucide-react";
 import CardFilters from "@/components/ui/CardFilters";
-import { ChartSkeleton, TableSkeleton } from "@/components/ui/LoadingSkeletons";
+import { TableSkeleton } from "@/components/ui/LoadingSkeletons";
 import { Skeleton } from "@/components/ui/skeleton";
-import { matchesTimeframe, type TimeframeValue } from "@/lib/parseDbTimestamp";
+import type { TimeframeValue } from "@/lib/parseDbTimestamp";
 import { saveAs } from 'file-saver';
 import { safeConsoleError } from "@/lib/safeConsole";
 import { useWebSocket } from "@/lib/useWebSocket";
@@ -49,18 +41,12 @@ export const LogsTab = () => {
   const hasLoadedLogsRef = useRef(false);
   const [categoryFilter, setCategoryFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [timeFrame, setTimeFrame] = useState<string>("all");
-  const [orderChartTimeframe, setOrderChartTimeframe] = useState<TimeframeValue>("all");
-  const [orderChartStartDate, setOrderChartStartDate] = useState("");
-  const [orderChartEndDate, setOrderChartEndDate] = useState("");
-  const [systemChartTimeframe, setSystemChartTimeframe] = useState<TimeframeValue>("all");
-  const [systemChartStartDate, setSystemChartStartDate] = useState("");
-  const [systemChartEndDate, setSystemChartEndDate] = useState("");
   const [selectedLog, setSelectedLog] = useState<LogEntry | null>(null);
   const [tableTimeframe, setTableTimeframe] = useState<TimeframeValue>("all");
   const [tableStartDate, setTableStartDate] = useState("");
   const [tableEndDate, setTableEndDate] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [rowsPerPage, setRowsPerPage] = useState(50);
 
   const parseTimestamp = (raw?: string | null) => {
@@ -216,7 +202,19 @@ export const LogsTab = () => {
   const totalPages = Math.ceil(filteredLogs.length / rowsPerPage);
 
   const handlePageChange = (page: number) => {
-    setCurrentPage(page);
+    const nextPage = Math.min(Math.max(1, page), Math.max(totalPages, 1));
+    setCurrentPage(nextPage);
+    setPageInput(String(nextPage));
+  };
+
+  const handleGoToPage = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const requestedPage = Number(pageInput);
+    if (!Number.isSafeInteger(requestedPage) || totalPages === 0) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    handlePageChange(requestedPage);
   };
 
   const handleRowsPerPageChange = (value: string) => {
@@ -226,6 +224,7 @@ export const LogsTab = () => {
       setRowsPerPage(parseInt(value));
     }
     setCurrentPage(1);
+    setPageInput("1");
   };
 
   const handleCustomRowsPerPage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -233,8 +232,19 @@ export const LogsTab = () => {
     if (value > 0) {
       setRowsPerPage(value);
       setCurrentPage(1);
+      setPageInput("1");
     }
   };
+
+  useEffect(() => {
+    if (totalPages === 0 && currentPage !== 1) {
+      setCurrentPage(1);
+      setPageInput("1");
+    } else if (totalPages > 0 && currentPage > totalPages) {
+      setCurrentPage(totalPages);
+      setPageInput(String(totalPages));
+    }
+  }, [currentPage, totalPages]);
 
   const downloadExcel = async () => {
     if (filteredLogs.length === 0) return;
@@ -360,123 +370,6 @@ export const LogsTab = () => {
     return details;
   };
 
-  const getActionCounts = (logArray: LogEntry[]) => {
-    const counts = logArray.reduce((acc, log) => {
-      const act = formatAction(log.action);
-      acc[act] = (acc[act] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
-    return Object.entries(counts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-  };
-
-  const getCategoryDistribution = (logArray: LogEntry[]) => {
-    const counts = logArray.reduce((acc, log) => {
-      acc[log.category] = (acc[log.category] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
-    return Object.entries(counts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count);
-  };
-
-  const getActivityOverTime = (logArray: LogEntry[]) => {
-    const dailyCounts = logArray.reduce((acc, log) => {
-      const date = parseTimestamp(log.timestamp);
-      if (!date) return acc;
-      const dateKey = date.toISOString().split('T')[0];
-      acc[dateKey] = (acc[dateKey] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
-    
-    return Object.entries(dailyCounts)
-      .map(([date, count]) => ({ name: date, count }))
-      .sort((a, b) => new Date(a.name).getTime() - new Date(b.name).getTime())
-      .slice(-7); // Last 7 days
-  };
-
-  const getMostActiveActors = (logArray: LogEntry[]) => {
-    const actorCounts = logArray.reduce((acc, log) => {
-      const actor = log.actor_name || "System";
-      acc[actor] = (acc[actor] || 0) + 1;
-      return acc;
-    }, {} as Record<string, number>);
-    return Object.entries(actorCounts)
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-  };
-
-  const filterLogsByTimeframe = (
-    logArray: LogEntry[],
-    timeframe: TimeframeValue,
-    startDate: string,
-    endDate: string
-  ) => {
-    if (timeframe === "all") return logArray;
-    return logArray.filter((log) => matchesTimeframe(log.timestamp, timeframe, startDate, endDate));
-  };
-
-  const chartLogs = useMemo(
-    () => filterLogsByTimeframe(logs, orderChartTimeframe, orderChartStartDate, orderChartEndDate),
-    [logs, orderChartTimeframe, orderChartStartDate, orderChartEndDate]
-  );
-
-  // Fallback: if timeframe is "all" and filtered logs are empty, use all logs
-  const finalChartLogs = useMemo(() => {
-    if (chartLogs.length === 0 && orderChartTimeframe === "all") {
-      return logs;
-    }
-    return chartLogs;
-  }, [chartLogs, orderChartTimeframe, logs]);
-
-  const categoryChartData = useMemo(() => getCategoryDistribution(finalChartLogs), [finalChartLogs]);
-  const activityChartData = useMemo(() => getActivityOverTime(finalChartLogs), [finalChartLogs]);
-  const actorChartData = useMemo(() => getMostActiveActors(finalChartLogs), [finalChartLogs]);
-
-  // AI-generated insights for category distribution
-  const categoryAdvice = useMemo(() => {
-    // Only show insights if chart would actually render with data
-    if (categoryChartData.length === 0 || categoryChartData.every(d => d.count === 0)) return null;
-    
-    const total = categoryChartData.reduce((sum, item) => sum + item.count, 0);
-    const maxItem = categoryChartData.reduce((prev, curr) => prev.count > curr.count ? prev : curr);
-    const maxPercentage = ((maxItem.count / total) * 100).toFixed(1);
-    
-    if (maxItem.name === 'ORDER') {
-      return `Order activity dominates (${maxPercentage}% of events). High order volume indicates strong customer traffic. Monitor staff levels during peak hours to maintain service quality.`;
-    } else if (maxItem.name === 'INVENTORY') {
-      return `Inventory adjustments are frequent (${maxPercentage}% of events). Consider reviewing stock management processes to reduce manual adjustments and improve accuracy.`;
-    } else if (maxItem.name === 'EMPLOYEE') {
-      return `Employee-related activity is prominent (${maxPercentage}% of events). This suggests active staff management. Ensure proper training and clear procedures to maintain consistency.`;
-    } else {
-      return `System operations account for ${maxPercentage}% of activity. Monitor system performance and automated processes to ensure smooth operations.`;
-    }
-  }, [categoryChartData]);
-
-  // AI-generated insights for activity patterns
-  const activityAdvice = useMemo(() => {
-    // Only show insights if chart would actually render with data
-    if (activityChartData.length === 0 || activityChartData.every(d => d.count === 0)) return null;
-    
-    const recent = activityChartData.slice(-3);
-    const earlier = activityChartData.slice(0, -3);
-    if (earlier.length === 0) return null;
-    
-    const recentAvg = recent.reduce((sum, item) => sum + item.count, 0) / recent.length;
-    const earlierAvg = earlier.reduce((sum, item) => sum + item.count, 0) / earlier.length;
-    
-    if (recentAvg > earlierAvg * 1.3) {
-      return "Activity is increasing significantly. Consider reviewing staffing levels and resource allocation to handle the higher workload.";
-    } else if (recentAvg < earlierAvg * 0.7) {
-      return "Activity has decreased recently. This could indicate slower business or process improvements. Review if this aligns with business expectations.";
-    } else {
-      return "Activity levels are stable. Current operations appear to be running at a consistent pace.";
-    }
-  }, [activityChartData]);
-
   if (loading && logs.length === 0) {
     return (
       <div className="space-y-6 p-6">
@@ -484,8 +377,6 @@ export const LogsTab = () => {
           <Skeleton className="h-10 w-64 rounded-lg" />
           <Skeleton className="h-5 w-96 rounded-lg" />
         </div>
-        <ChartSkeleton />
-        <ChartSkeleton />
         <TableSkeleton rows={5} />
       </div>
     );
@@ -502,116 +393,6 @@ export const LogsTab = () => {
           <p className="text-foreground/60 mt-1 font-medium">{t("m.grandArchiveDesc")}</p>
         </div>
       </div>
-
-      {/* Activity Analytics Section */}
-      {logs.length > 0 && (
-        <div className="space-y-8">
-          {/* Category Distribution Chart */}
-          <div className="bg-white/70 backdrop-blur-md border border-white/40 shadow-xl rounded-3xl p-6 flex flex-col min-h-[400px]">
-            <div className="mb-4 flex items-center justify-between gap-4 px-2">
-              <div className="flex items-center gap-2">
-                <PieChart className="h-5 w-5 text-purple-500" />
-                <div>
-                  <h3 className="font-1 text-lg font-bold text-[#142d1f]">{t("m.logs.activityByCategory")}</h3>
-                  <p className="text-xs text-foreground/50 mt-1">{t("m.logs.activityCategoryDescription")}</p>
-                </div>
-              </div>
-              <ChartHeaderExport
-                targetId="category-chart"
-                data={categoryChartData}
-                fileName="activity-by-category"
-              />
-            </div>
-            <CardFilters
-              label={t("m.filterActivity", "Filter for Activity")}
-              timeframe={orderChartTimeframe}
-              onTimeframeChange={setOrderChartTimeframe}
-              startDate={orderChartStartDate}
-              onStartDateChange={setOrderChartStartDate}
-              endDate={orderChartEndDate}
-              onEndDateChange={setOrderChartEndDate}
-            />
-            <div className="flex-1 w-full h-[220px]">
-              <div id="category-chart" className="relative w-full h-full">
-                {categoryChartData.length === 0 || categoryChartData.every(d => d.count === 0) ? (
-                  <ChartEmptyState message={t("m.noChartData", "No activity data available for the selected filters.")} />
-                ) : (
-                  <div style={{ width: '100%', height: '100%' }}>
-                    <BarChart data={categoryChartData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={800} height={220}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
-                      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} />
-                      <Tooltip cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} />
-                      <Bar dataKey="count" name="Events" radius={[4, 4, 0, 0]} barSize={24}>
-                        {categoryChartData.map((entry, index) => {
-                          const colors = {
-                            'ORDER': '#10b981',
-                            'INVENTORY': '#f97316',
-                            'EMPLOYEE': '#3b82f6',
-                            'SYSTEM': '#8b5cf6',
-                            'FINANCE': '#0f766e',
-                            'REPORT': '#a16207',
-                          };
-                          return <Cell key={`cell-${index}`} fill={colors[entry.name as keyof typeof colors] || '#6b7280'} />;
-                        })}
-                      </Bar>
-                    </BarChart>
-                  </div>
-                )}
-              </div>
-            </div>
-            {categoryAdvice && (
-              <div className="mt-3 p-3 bg-purple-50 border border-purple-100 rounded-2xl flex items-start gap-2.5">
-                <Brain className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
-                <p className="text-xs font-semibold text-purple-800 leading-relaxed">{categoryAdvice}</p>
-              </div>
-            )}
-            <ChartCardFooter infoKey="guide.chart.activityCategory" />
-          </div>
-
-          {/* Activity Over Time Chart */}
-          <div className="bg-white/70 backdrop-blur-md border border-white/40 shadow-xl rounded-3xl p-6 flex flex-col min-h-[400px]">
-            <div className="mb-4 flex items-center justify-between gap-4 px-2">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="h-5 w-5 text-indigo-500" />
-                <div>
-                  <h3 className="font-1 text-lg font-bold text-[#142d1f]">{t("m.logs.activityTrends")}</h3>
-                  <p className="text-xs text-foreground/50 mt-1">{t("m.logs.activityTrendsDescription")}</p>
-                </div>
-              </div>
-              <ChartHeaderExport
-                targetId="activity-trend-chart"
-                data={activityChartData}
-                fileName="activity-trends"
-              />
-            </div>
-            <div className="flex-1 w-full h-[220px]">
-              <div id="activity-trend-chart" className="relative w-full h-full">
-                {activityChartData.length === 0 || activityChartData.every(d => d.count === 0) ? (
-                  <ChartEmptyState message={t("m.noChartData", "No activity trend data available.")} />
-                ) : (
-                  <div style={{ width: '100%', height: '100%' }}>
-                    <BarChart data={activityChartData} margin={{ top: 10, right: 10, left: -20, bottom: 5 }} width={800} height={220}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
-                      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11, fontWeight: 600 }} tickFormatter={(val) => new Date(val).toLocaleDateString('en-MY', { day: '2-digit', month: 'short' })} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fill: 'hsl(140, 20%, 40%)', fontSize: 11 }} />
-                      <Tooltip cursor={{fill: 'rgba(0,0,0,0.03)'}} contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', fontWeight: 'bold' }} labelFormatter={(val) => new Date(val).toLocaleDateString('en-MY', { day: '2-digit', month: 'short', year: 'numeric' })} />
-                      <Bar dataKey="count" name="Events" fill="#6366f1" radius={[4, 4, 0, 0]} barSize={24} />
-                    </BarChart>
-                  </div>
-                )}
-              </div>
-            </div>
-            {activityAdvice && (
-              <div className="mt-3 p-3 bg-indigo-50 border border-indigo-100 rounded-2xl flex items-start gap-2.5">
-                <Brain className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                <p className="text-xs font-semibold text-indigo-800 leading-relaxed">{activityAdvice}</p>
-              </div>
-            )}
-            <ChartCardFooter infoKey="guide.chart.activityTrend" />
-          </div>
-        </div>
-      )}
 
       {/* Detailed Audit Log Table */}
       <div className="bg-white/80 backdrop-blur-md border border-white/50 shadow-xl rounded-3xl overflow-hidden flex flex-col">
@@ -697,6 +478,24 @@ export const LogsTab = () => {
                 <span>{t("m.logs.range", { start: (currentPage - 1) * rowsPerPage + 1, end: Math.min(currentPage * rowsPerPage, filteredLogs.length), total: filteredLogs.length })}</span>
               </div>
               <div className="flex items-center gap-1">
+                <form className="mr-2 flex items-center gap-1" onSubmit={handleGoToPage}>
+                  <label htmlFor="audit-page-number-top" className="text-xs text-gray-600">{t("m.logs.pageLabel", "Page")}</label>
+                  <input
+                    id="audit-page-number-top"
+                    aria-label={t("m.logs.goToPage", "Go to page")}
+                    type="number"
+                    min={1}
+                    max={totalPages}
+                    value={pageInput}
+                    onChange={(event) => setPageInput(event.target.value)}
+                    className="h-7 w-14 rounded border border-gray-200 bg-white px-2 text-xs"
+                    disabled={totalPages === 0}
+                  />
+                  <span className="text-xs text-gray-600">{t("m.logs.ofPages", "of")} {totalPages}</span>
+                  <Button type="submit" variant="outline" className="h-7 px-2 text-xs">
+                    {t("m.logs.goToPageButton", "Go")}
+                  </Button>
+                </form>
                 <button
                   onClick={() => handlePageChange(currentPage - 1)}
                   disabled={currentPage === 1}
@@ -844,6 +643,24 @@ export const LogsTab = () => {
               <span>{t("m.logs.range", { start: (currentPage - 1) * rowsPerPage + 1, end: Math.min(currentPage * rowsPerPage, filteredLogs.length), total: filteredLogs.length })}</span>
             </div>
             <div className="flex items-center gap-1">
+              <form className="mr-2 flex items-center gap-1" onSubmit={handleGoToPage}>
+                <label htmlFor="audit-page-number-bottom" className="text-xs text-gray-600">{t("m.logs.pageLabel", "Page")}</label>
+                <input
+                  id="audit-page-number-bottom"
+                  aria-label={t("m.logs.goToPage", "Go to page")}
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  value={pageInput}
+                  onChange={(event) => setPageInput(event.target.value)}
+                  className="h-7 w-14 rounded border border-gray-200 bg-white px-2 text-xs"
+                  disabled={totalPages === 0}
+                />
+                <span className="text-xs text-gray-600">{t("m.logs.ofPages", "of")} {totalPages}</span>
+                <Button type="submit" variant="outline" className="h-7 px-2 text-xs">
+                  {t("m.logs.goToPageButton", "Go")}
+                </Button>
+              </form>
               <button
                 onClick={() => handlePageChange(currentPage - 1)}
                 disabled={currentPage === 1}
