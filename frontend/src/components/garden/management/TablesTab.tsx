@@ -468,14 +468,14 @@ export const TablesTab = () => {
           setShowHotspotQR(false); // Reset to the customer ordering QR when closing
         }
       }}>
-        <DialogContent className="sm:max-w-[420px] w-full !h-[80.5vh] !max-h-[80.5vh] border-none shadow-2xl overflow-hidden p-0 [&>button]:right-3 [&>button]:top-3 [&>button]:bg-white [&>button]:rounded-full [&>button]:p-1 [&>button]:shadow-sm">
+        <DialogContent className="sm:max-w-[420px] !h-[80.5vh] !max-h-[80.5vh] flex flex-col gap-0 border-none shadow-2xl overflow-hidden p-0 [&>button]:right-3 [&>button]:top-3 [&>button]:bg-white [&>button]:rounded-full [&>button]:p-1 [&>button]:shadow-sm">
           {viewQRCodeTable && (
-            <div className="max-h-[calc(100vh-4rem)] overflow-y-auto bg-gradient-to-b from-blue-50 to-blue-100 p-4 flex flex-col items-center justify-start">
-              <DialogHeader className="w-full text-center mb-3">
+            <div className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-b from-blue-50 to-blue-100 p-4 flex flex-col items-center justify-start">
+              <DialogHeader className="mb-4 w-full shrink-0 rounded-2xl border-0 bg-blue-50/90 px-4 py-4 pr-16 text-center shadow-sm sm:px-5 sm:pr-16">
                 <DialogTitle className="text-lg font-bold text-gray-900">
                   {showHotspotQR ? t("m.wifiNetworkQrTitle") : t("m.tableOrderingQrTitle")}
                 </DialogTitle>
-                <DialogDescription className="text-xs text-gray-600 mt-1.5">
+                <DialogDescription className="mt-1.5 text-xs leading-5 text-gray-600">
                   {showHotspotQR
                     ? t("m.hotspotQrDescription", { table: viewQRCodeTable.table_number })
                     : t("m.orderingQrDescription", { table: viewQRCodeTable.table_number })}

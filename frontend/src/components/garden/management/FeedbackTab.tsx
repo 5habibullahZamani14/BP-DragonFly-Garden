@@ -679,7 +679,7 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
                   <button
                     type="button"
                     onClick={() => openDetail(fb)}
-                    className="w-full text-left px-2 py-3 hover:bg-green-50/80 flex items-center justify-between gap-2"
+                    className="feedback-inbox-item w-full rounded-xl text-left px-2 py-3 hover:bg-green-50/80 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
                       <p className="font-medium truncate">{fb.sender_name}</p>
@@ -699,10 +699,10 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
       </Card>
 
       <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto p-6 pt-8">
+        <DialogContent className="feedback-detail-dialog max-w-3xl max-h-[90vh] overflow-y-auto p-6 pt-8">
           {selected && (
             <>
-              <DialogHeader className="pr-12">
+              <DialogHeader className="feedback-detail-dialog-header">
                 <DialogTitle className="break-words">{selected.sender_name}</DialogTitle>
                 <DialogDescription className="sr-only">
                   {t("manager.feedback.selectedFeedbackDetails")}
@@ -712,20 +712,36 @@ ${findings.map(f => `- ${f.title} (${t(`manager.feedback.${f.priority}Priority`)
                   {formatDateTime12Hour(selected.created_at)}
                 </p>
               </DialogHeader>
-              <div className="space-y-3 text-sm">
-                <p><strong>{t("manager.feedback.submittedBy", "Submitted by")}:</strong> {selected.sender_name}</p>
-                {selected.sender_email && <p><strong>{t("manager.feedback.email")}:</strong> {selected.sender_email}</p>}
-                {selected.table_number && <p><strong>{t("manager.feedback.table")}:</strong> {selected.table_number}</p>}
-                <p className="whitespace-pre-wrap">{selected.comment}</p>
+              <div className="space-y-4 text-sm">
+                <dl className="grid grid-cols-1 gap-x-4 gap-y-3 rounded-2xl border border-border/60 bg-background/35 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="min-w-0">
+                    <dt className="text-xs font-medium text-muted-foreground">{t("manager.feedback.submittedBy", "Submitted by")}</dt>
+                    <dd className="mt-0.5 break-words font-medium text-foreground">{selected.sender_name}</dd>
+                  </div>
+                  {selected.sender_email && (
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-muted-foreground">{t("manager.feedback.email")}</dt>
+                      <dd className="mt-0.5 break-all font-medium text-foreground">{selected.sender_email}</dd>
+                    </div>
+                  )}
+                  {selected.table_number && (
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-muted-foreground">{t("manager.feedback.table")}</dt>
+                      <dd className="mt-0.5 font-medium text-foreground">{selected.table_number}</dd>
+                    </div>
+                  )}
+                </dl>
 
-                <div className="grid grid-cols-2 gap-2">
+                <p className="whitespace-pre-wrap rounded-2xl border border-border/60 bg-background/25 px-4 py-3 leading-relaxed">{selected.comment}</p>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {RATING_LABELS.map(({ key, labelKey }) => {
                     const v = selected.ratings?.[key as keyof typeof selected.ratings] ?? selected[`rating_${key}` as keyof CustomerFeedback];
                     if (v == null) return null;
                     const num = Number(v);
                     return (
-                      <div key={key} className="rounded-lg bg-gray-50 px-2 py-2">
-                        <span className="text-xs text-gray-500">{t(labelKey)}</span>
+                      <div key={key} className="min-w-0 space-y-1.5 rounded-xl border border-border/50 bg-transparent px-3 py-2.5">
+                        <span className="text-xs font-medium text-muted-foreground">{t(labelKey)}</span>
                         <SelectedRatingStars value={num} />
                       </div>
                     );

@@ -72,7 +72,7 @@ export const HelpModal = ({
         </Button>
       </DialogTrigger>
       <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col overflow-hidden rounded-3xl border-0 p-0 shadow-2xl">
-        <DialogHeader className="border-b border-blue-100 bg-gradient-to-br from-blue-50 via-white to-indigo-50 px-5 py-5 sm:px-7">
+        <DialogHeader className="shrink-0 rounded-t-3xl rounded-b-none border-0 border-b border-blue-100 bg-gradient-to-br from-blue-50 via-white to-indigo-50 px-5 py-5 pr-14 sm:px-7 sm:pr-16">
           <div className="flex items-center justify-between">
             <DialogTitle className="flex items-center gap-3 text-xl font-bold text-slate-900 sm:text-2xl">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-blue-600 text-white shadow-md shadow-blue-200">
@@ -117,7 +117,7 @@ export const HelpModal = ({
           </p>
         </DialogHeader>
         
-        <div className="flex-1 overflow-y-auto bg-white px-5 py-3 sm:px-7 sm:py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-white px-5 py-3 sm:px-7 sm:py-4">
           {filteredSections.length === 0 ? (
             <div className="mx-auto my-6 max-w-md rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-6 py-8 text-center">
               <Search className="mx-auto mb-3 h-6 w-6 text-slate-400" aria-hidden="true" />

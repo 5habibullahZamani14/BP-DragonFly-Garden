@@ -566,7 +566,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
   const goToTab = (tab: typeof activeTab) => {
     setActiveTab(tab);
     sessionStorage.setItem("mgr_active_tab", tab);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   const handleOverviewCardKeyDown = (tab: ManagerTab) => (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1015,7 +1015,7 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
         </Dialog>
         
         {activeTab === "overview" && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-6 animate-in fade-in duration-150 motion-reduce:animate-none">
             <Card role="button" tabIndex={0} className="hover:shadow-lg transition-shadow border-t-4 border-t-green-500 cursor-pointer min-w-0 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-700 focus-visible:ring-offset-2" onClick={() => goToTab("settings")} onKeyDown={handleOverviewCardKeyDown("settings")}>
               <CardContent className="pt-6">
                 <Settings className="h-10 w-10 text-green-500 mb-4" />
@@ -1083,28 +1083,30 @@ export const ManagementView = ({ notify }: ManagementViewProps) => {
           </div>
         )}
 
-        <Suspense
-          fallback={
-            <div className="flex min-h-40 items-center justify-center" role="status">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-              <span className="sr-only">Loading management section</span>
-            </div>
-          }
-        >
-          {activeTab === "settings" && (
-            <SettingsTab
-              alertRequest={settingsAlertRequest}
-              onUpdateInProgressChange={setSettingsUpdateInProgress}
-            />
-          )}
-          {activeTab === "employees" && <EmployeesTab />}
-          {activeTab === "inventory" && <InventoryTab initialSubTab={inventoryAction?.subTab} initialEditItemId={inventoryAction?.editItemId} onInventoryChanged={loadNotifications} />}
-          {activeTab === "tables" && <TablesTab />}
-          {activeTab === "logs" && <LogsTab />}
-          {activeTab === "finance" && <FinanceTab />}
-          {activeTab === "menu" && <MenuTab />}
-          {activeTab === "feedback" && <FeedbackTab notify={notify} />}
-        </Suspense>
+        <div key={activeTab} className="animate-in fade-in duration-150 motion-reduce:animate-none">
+          <Suspense
+            fallback={
+              <div className="flex min-h-40 items-center justify-center" role="status">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                <span className="sr-only">Loading management section</span>
+              </div>
+            }
+          >
+            {activeTab === "settings" && (
+              <SettingsTab
+                alertRequest={settingsAlertRequest}
+                onUpdateInProgressChange={setSettingsUpdateInProgress}
+              />
+            )}
+            {activeTab === "employees" && <EmployeesTab />}
+            {activeTab === "inventory" && <InventoryTab initialSubTab={inventoryAction?.subTab} initialEditItemId={inventoryAction?.editItemId} onInventoryChanged={loadNotifications} />}
+            {activeTab === "tables" && <TablesTab />}
+            {activeTab === "logs" && <LogsTab />}
+            {activeTab === "finance" && <FinanceTab />}
+            {activeTab === "menu" && <MenuTab />}
+            {activeTab === "feedback" && <FeedbackTab notify={notify} />}
+          </Suspense>
+        </div>
       </div>
       <AlertDialog open={logoutConfirmOpen} onOpenChange={setLogoutConfirmOpen}>
         <AlertDialogContent>

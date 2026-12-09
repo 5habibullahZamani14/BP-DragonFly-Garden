@@ -146,4 +146,19 @@ describe("ManagementView server controls", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "manager.logout" }));
     await waitFor(() => expect(apiMocks.logoutManager).toHaveBeenCalledOnce());
   });
+
+  it("switches management tabs without smooth-scroll motion and fades content in", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    sessionStorage.setItem("mgr_active_tab", "finance");
+    await renderManager();
+
+    const employeesTab = screen.getByRole("button", { name: "manager.employees" });
+    fireEvent.click(employeesTab);
+
+    expect(employeesTab).toHaveAttribute("aria-current", "page");
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+    expect(document.querySelector(".animate-in.fade-in.duration-150")).toBeInTheDocument();
+
+    scrollTo.mockRestore();
+  });
 });

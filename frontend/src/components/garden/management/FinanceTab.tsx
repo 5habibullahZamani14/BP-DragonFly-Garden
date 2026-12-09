@@ -1343,12 +1343,12 @@ export const FinanceTab = () => {
           />
 
             <div className="flex-1 w-full">
-            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[300px]">
+            <div id="revenue-timeline-chart" className="relative flex-1 w-full h-[320px]">
               {revenueByDay.length === 0 || revenueByDay.every(d => d.total === 0) ? (
                 <ChartEmptyState message={t("m.noChartData", "No paid order data available for the selected filters.")} />
               ) : (
                 <div style={{ width: '100%', height: '100%' }} aria-label={t("m.finance.chartDescription")} role="img">
-                  <LineChart data={revenueByDay} margin={{ top: 12, right: 20, left: 28, bottom: 32 }} width={800} height={300}>
+                  <LineChart data={revenueByDay} margin={{ top: 16, right: 20, left: 36, bottom: 40 }} width={800} height={320}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                     <XAxis
                       dataKey="dateLabel"
@@ -1447,12 +1447,12 @@ export const FinanceTab = () => {
           />
 
           <div className="flex flex-col">
-            <div id="top-profit-drivers-chart" className="relative w-full" style={{ height: Math.max(300, topItemsCount * 32 + 64) }}>
+            <div id="top-profit-drivers-chart" className="relative w-full" style={{ height: Math.max(320, topItemsCount * 32 + 80) }}>
               {topItemsData.length === 0 || topItemsData.every(d => d.profit === 0) ? (
                 <ChartEmptyState message={t("m.noChartData", "No paid order data available for the selected filters.")} />
               ) : (
                 <div style={{ width: '100%', height: '100%' }}>
-                  <BarChart data={topItemsData} layout="vertical" margin={{ top: 8, right: 24, left: 26, bottom: 40 }} width={800} height={Math.max(300, topItemsCount * 32 + 64)}>
+                  <BarChart data={topItemsData} layout="vertical" margin={{ top: 16, right: 24, left: 36, bottom: 48 }} width={800} height={Math.max(320, topItemsCount * 32 + 80)}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="rgba(0,0,0,0.05)" />
                     <XAxis
                       type="number"

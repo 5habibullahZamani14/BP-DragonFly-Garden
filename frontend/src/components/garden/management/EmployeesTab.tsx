@@ -490,13 +490,13 @@ export const EmployeesTab = () => {
               onTertiaryChange={setPayrollEmpTypeFilter}
               tertiaryOptions={empTypeFilterOptions}
             />
-            <div className="flex-1 w-full h-[260px]">
+            <div className="flex-1 w-full h-[320px]">
               <div id="payroll-load-chart" className="relative w-full h-full">
                 {barData.length === 0 || barData.every(d => d.totalSalary === 0) ? (
                   <ChartEmptyState message={t("m.noChartData", "No employees match the selected filters.")} />
                 ) : (
                   <div style={{ width: '100%', height: '100%' }}>
-                    <BarChart data={barData} margin={{ top: 10, right: 16, left: 12, bottom: 30 }} width={600} height={260}>
+                    <BarChart data={barData} margin={{ top: 16, right: 16, left: 20, bottom: 40 }} width={600} height={320}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(0,0,0,0.05)" />
                       <XAxis
                         dataKey="name"
