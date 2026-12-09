@@ -104,9 +104,11 @@ describe("GardenAtmosphere", () => {
 
   it("keeps the decorative fall particles disabled for staff views", () => {
     const { container } = render(<GardenAtmosphere disableEffects />);
+    const atmosphere = container.querySelector('[aria-hidden="true"]');
 
     expect(container.querySelectorAll(".garden-particle")).toHaveLength(0);
     expect(container.querySelector(".garden-atmosphere-blue-glass")).not.toBeInTheDocument();
+    expect(atmosphere).toHaveClass("garden-atmosphere--static");
   });
 
   it("keeps randomized particle size and fall-speed ratios below three", () => {

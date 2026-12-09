@@ -402,6 +402,10 @@
     pointer-events: none;
     will-change: transform;
   }
+  .garden-atmosphere--static .garden-ink-flow {
+    animation: none;
+    will-change: auto;
+  }
   .garden-ink-flow--jade {
     top: -12vh;
     left: -20vw;

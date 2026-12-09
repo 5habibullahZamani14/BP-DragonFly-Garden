@@ -269,6 +269,8 @@ export const GardenAtmosphere = ({ disableEffects = false }: { disableEffects?: 
 
   /* Generate random particle data once on mount. */
   useEffect(() => {
+    if (disableEffects) return;
+
     const arr = Array.from({ length: LEAF_PARTICLE_COUNT }, (_, i) => {
       const previousFallDuration =
         (PREVIOUS_MIN_FALL_DURATION_SECONDS + Math.random() * PREVIOUS_FALL_DURATION_RANGE_SECONDS) /
@@ -306,10 +308,13 @@ export const GardenAtmosphere = ({ disableEffects = false }: { disableEffects?: 
       };
     });
     setFlowers(flowerArr);
-  }, []);
+  }, [disableEffects]);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+    <div
+      className={`pointer-events-none fixed inset-0 z-0 overflow-hidden ${disableEffects ? "garden-atmosphere--static" : ""}`}
+      aria-hidden="true"
+    >
       {/* Warm sun-glow in the top-right corner — always visible. */}
       <div
         className="absolute -top-32 -right-32 h-80 w-80 rounded-full blur-3xl opacity-40"

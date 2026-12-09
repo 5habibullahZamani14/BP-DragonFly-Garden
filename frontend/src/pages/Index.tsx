@@ -122,17 +122,22 @@ const Index = () => {
         <div
           key={toast.key}
           role="status"
-          className={`fixed left-1/2 z-[60] -translate-x-1/2 animate-slide-down ${
+          aria-live="polite"
+          className={`fixed inset-x-4 z-[60] flex justify-center ${
             connectionNotice ? "top-40" : "top-4"
           }`}
         >
-          <div className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium shadow-[var(--shadow-deep)] backdrop-blur ${
-            toast.kind === "success"
-              ? "bg-primary/95 text-primary-foreground"
-              : "bg-berry/95 text-berry-foreground"
-          }`}>
-            {toast.kind === "success" ? <CheckCircle2 className="h-4 w-4 text-accent" /> : <AlertTriangle className="h-4 w-4" />}
-            {toast.text}
+          <div className="w-full max-w-lg animate-slide-down">
+            <div className={`flex w-full min-w-0 items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-medium shadow-[var(--shadow-deep)] backdrop-blur ${
+              toast.kind === "success"
+                ? "bg-primary/95 text-primary-foreground"
+                : "bg-berry/95 text-berry-foreground"
+            }`}>
+              {toast.kind === "success"
+                ? <CheckCircle2 className="h-4 w-4 shrink-0 text-accent" />
+                : <AlertTriangle className="h-4 w-4 shrink-0" />}
+              <span className="min-w-0 flex-1 whitespace-normal break-words leading-5">{toast.text}</span>
+            </div>
           </div>
         </div>
       )}

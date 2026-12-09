@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Index from "@/pages/Index";
 import { useServerConnectionNotice } from "@/lib/useServerConnectionNotice";
@@ -10,8 +10,18 @@ vi.mock("@/components/garden/LandingView", () => ({
   LandingView: () => <div data-testid="landing-view" />,
 }));
 vi.mock("@/components/garden/CustomerView", () => ({
-  CustomerView: ({ qrCode }: { qrCode: string }) => (
-    <div data-testid="customer-view" data-qr-code={qrCode} />
+  CustomerView: ({ qrCode, notify }: {
+    qrCode: string;
+    notify: (kind: "success" | "error", text: string) => void;
+  }) => (
+    <div data-testid="customer-view" data-qr-code={qrCode}>
+      <button
+        type="button"
+        onClick={() => notify("error", "A long notification that should wrap inside the viewport instead of overflowing.")}
+      >
+        Trigger long toast
+      </button>
+    </div>
   ),
 }));
 vi.mock("@/components/garden/PaymentCounterView", () => ({
@@ -72,6 +82,24 @@ describe("Index customer QR routing", () => {
     render(<Index />);
 
     expect(await screen.findByTestId("customer-view")).toHaveAttribute("data-qr-code", qrCode);
+  });
+
+  it("keeps long notifications within the viewport and animates without shifting their alignment", async () => {
+    const qrCode = `table-${"a".repeat(64)}`;
+    window.history.replaceState({}, "", `/?view=customer&table=5&qr=${qrCode}`);
+    vi.mocked(useServerConnectionNotice).mockReturnValue(null);
+
+    render(<Index />);
+    fireEvent.click(await screen.findByRole("button", { name: "Trigger long toast" }));
+
+    const toast = screen.getByRole("status");
+    const message = screen.getByText(
+      "A long notification that should wrap inside the viewport instead of overflowing.",
+    );
+
+    expect(toast).toHaveClass("fixed", "inset-x-4", "flex", "justify-center");
+    expect(toast.firstElementChild).toHaveClass("w-full", "max-w-lg", "animate-slide-down");
+    expect(message).toHaveClass("min-w-0", "flex-1", "whitespace-normal", "break-words");
   });
 });
 

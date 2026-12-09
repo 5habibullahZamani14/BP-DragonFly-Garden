@@ -288,9 +288,9 @@ export function PosOrderModal({ isOpen, onOpenChange, initialOrderType, menuItem
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex-1 flex overflow-hidden">
+          <div className="min-h-0 flex-1 flex overflow-hidden">
             {/* Left Panel: Configuration & Menu */}
-            <div className="flex-1 flex flex-col border-r bg-white overflow-y-auto">
+            <div className="min-h-0 flex-1 flex flex-col border-r bg-white overflow-y-auto">
               <div className="p-6 space-y-8">
 
                 {/* Customer/Counter Details Form */}

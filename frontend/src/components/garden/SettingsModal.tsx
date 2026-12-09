@@ -154,7 +154,7 @@ export const SettingsModal = ({ restrictLanguages = false }: { restrictLanguages
         </div>
 
         {/* Scrollable body */}
-        <div className="space-y-6 px-6 py-5 overflow-y-auto flex-1">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-5">
 
           {/* ── Language ────────────────────────────── */}
           <section aria-labelledby="language-heading">
@@ -189,7 +189,7 @@ export const SettingsModal = ({ restrictLanguages = false }: { restrictLanguages
               {t("settings.fontStyle")}
             </h3>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {FONT_OPTIONS.map((opt, index) => {
                 const active = fontTheme === opt.id;
                 return (
@@ -201,7 +201,7 @@ export const SettingsModal = ({ restrictLanguages = false }: { restrictLanguages
                       active
                         ? "border-primary bg-primary/5 shadow-sm"
                         : "border-border/50 hover:border-border hover:bg-muted/40"
-                    }`}
+                    } ${index === FONT_OPTIONS.length - 1 ? "col-span-2 mx-auto w-1/2 sm:col-span-1 sm:mx-0 sm:w-full" : ""}`}
                   >
                     {/* Big sample glyph rendered in the actual font */}
                     <span

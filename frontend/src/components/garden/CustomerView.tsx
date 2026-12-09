@@ -137,6 +137,7 @@ const STAGE_LABEL: Record<string, string> = { queue: "customer.received", prepar
 const orderStageIndex = (status: string) => ORDER_STAGES.findIndex((stage) => stage === status);
 const TABS = ["home", "menu", "orders", "feedback"] as const;
 type CustomerTab = typeof TABS[number];
+const TAB_ORDER: Record<CustomerTab, number> = { home: 0, menu: 1, feedback: 2, orders: 3 };
 
 type Notify = (kind: "success" | "error", text: string) => void;
 
@@ -252,7 +253,6 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
   // Direction of the last tab change — for swoosh-in animation (nav clicks only)
   const [tabDir, setTabDir] = useState<"right" | "left">("right");
   const [swoosh, setSwoosh] = useState<"right" | "left" | null>(null);
-  const tabOrder: Record<string, number> = { home: 0, menu: 1, feedback: 2, orders: 3 };
   const tabRef = useRef<CustomerTab>(tab);
   tabRef.current = tab;
   /** Blocks scroll-spy from overriding tab during explicit Menu navigation (e.g. from Orders). */
@@ -631,10 +631,10 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     });
   }, "customer_waiter");
 
-  const switchTab = (next: CustomerTab, animate = true) => {
+  const switchTab = useCallback((next: CustomerTab, animate = true) => {
     const prev = tabRef.current;
     if (prev === next) return;
-    const dir = tabOrder[next] >= tabOrder[prev] ? "right" : "left";
+    const dir = TAB_ORDER[next] >= TAB_ORDER[prev] ? "right" : "left";
     setTabDir(dir);
     setTab(next);
     tabRef.current = next;
@@ -643,7 +643,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       setSwoosh(dir);
       window.setTimeout(() => setSwoosh(null), 450);
     }
-  };
+  }, [customerStorageKey]);
 
   // Keep sidebar tab in sync with scroll position (home + menu share one scroll area)
   useEffect(() => {
@@ -668,7 +668,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
     scrollEl.addEventListener("scroll", syncTabFromScroll, { passive: true });
     syncTabFromScroll();
     return () => scrollEl.removeEventListener("scroll", syncTabFromScroll);
-  }, [customerStorageKey, tab]);
+  }, [customerStorageKey, switchTab, tab]);
 
   // Subtle parallax on hero — translate only, never fade out (full opacity always)
   useEffect(() => {
@@ -1178,7 +1178,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
       </aside>
 
       <div className="min-w-0 flex-1 h-full relative flex flex-col bg-background/50">
-        <main id="main-scroll" className={`min-w-0 flex-1 overflow-y-auto relative no-scrollbar ${cart.length > 0 && !cartOpen && tab !== "orders" && tab !== "feedback" ? "pb-40" : "pb-8"}`}>
+        <main id="main-scroll" className={`min-h-0 min-w-0 flex-1 overflow-y-auto relative no-scrollbar ${cart.length > 0 && !cartOpen && tab !== "orders" && tab !== "feedback" ? "pb-40" : "pb-8"}`}>
 
       {tableLoadFailed && !cartOpen && (
         <div role="alert" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:mx-5">
@@ -2471,7 +2471,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
           <div className="popup-backdrop absolute inset-0 animate-fade-up" onClick={() => setCartOpen(false)} />
           <div className="popup-surface relative w-full max-w-2xl h-[88vh] rounded-t-[32px] border border-white/60 animate-slide-down md:rounded-[32px] md:mb-4 overflow-hidden">
             <div className="relative flex h-full flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto p-5 pb-[calc(10rem+env(safe-area-inset-bottom))]">
+              <div className="min-h-0 flex-1 overflow-y-auto p-5 pb-[calc(10rem+env(safe-area-inset-bottom))]">
                 <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-foreground/15" />
             <div className="popup-dialog-header mb-4 flex items-center justify-between">
               <div>
@@ -2732,7 +2732,7 @@ export const CustomerView = ({ qrCode, tableStorageKey, notify }: Props) => {
             </div>
 
             {/* Option groups - scrollable */}
-            <div className="overflow-y-auto flex-1 px-5 py-4 space-y-5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5">
               {(optionSheetItem.option_groups ?? []).map(group => (
                 <div key={group.id}>
                   <div className="flex items-center gap-2 mb-2">
