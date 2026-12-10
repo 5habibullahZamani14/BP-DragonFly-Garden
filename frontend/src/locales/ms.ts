@@ -348,7 +348,7 @@ export default {
     "m.menuDialogDesc": "Tetapkan harga, kategori, dan ganti promosi secara manual.",
     "m.itemName": "Nama *",
     "m.selectCategory": "Pilih Kategori",
-    "m.menuImageHelp": "Muat naik format imej standard (JPG, PNG, WebP, HEIC). Imej HD disokong dan akan diskala secara automatik. Untuk hasil terbaik, pangkas kepada nisbah 4:3. Saiz fail maksimum: 10MB.",
+    "m.menuImageHelp": "Muat naik imej JPEG, PNG, WebP atau GIF. Foto akan dioptimumkan secara automatik. Untuk hasil terbaik, pangkas kepada nisbah 4:3. Saiz fail maksimum: 10MB.",
     "m.selectImageDevice": "Pilih imej dari peranti anda.",
     "m.rotate": "Putar",
     "m.flip": "Balik",

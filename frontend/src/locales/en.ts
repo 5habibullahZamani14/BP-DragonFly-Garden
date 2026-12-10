@@ -380,7 +380,7 @@ export default {
     "m.menuDialogDesc": "Set pricing, categories, and manually override promotions.",
     "m.itemName": "Name *",
     "m.selectCategory": "Select Category",
-    "m.menuImageHelp": "Upload any standard image format (JPG, PNG, WebP, HEIC). HD images are fully supported and will be automatically scaled. For best results, crop your photo to a 4:3 aspect ratio. Maximum file size: 10MB.",
+    "m.menuImageHelp": "Upload a JPEG, PNG, WebP, or GIF image. Photos are automatically optimized. For best results, crop your photo to a 4:3 aspect ratio. Maximum file size: 10MB.",
     "m.selectImageDevice": "Select an image from your device.",
     "m.rotate": "Rotate",
     "m.flip": "Flip",

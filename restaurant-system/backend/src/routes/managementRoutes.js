@@ -89,7 +89,7 @@ const sanitizeMenuImageUpload = async (req, res, next) => {
   });
 
   try {
-    const sanitized = await sanitizeUploadedImage(temporaryPath, menuImagesDir);
+    const sanitized = await sanitizeUploadedImage(temporaryPath, menuImagesDir, "menu-");
     sanitizedPaths.push(sanitized.path);
     req.file.filename = sanitized.filename;
     req.file.path = sanitized.path;
@@ -270,6 +270,7 @@ router.post("/menu", menuController.createMenuItem);
 router.put("/menu/:id", menuController.updateMenuItem);
 router.delete("/menu/:id", menuController.deleteMenuItem);
 router.post("/menu/:id/image", imageUpload.single("image"), sanitizeMenuImageUpload, menuController.uploadMenuItemImage);
+router.delete("/menu/:id/image", menuController.clearMenuItemImage);
 router.post("/menu/:id/pattern", imageUpload.single("image"), sanitizeMenuImageUpload, menuController.uploadMenuItemPatternImage);
 router.put("/menu/:id/pattern", menuController.updateMenuItemPattern);
 router.post("/menu/apply-default-card-size", menuController.applyDefaultCardSize);

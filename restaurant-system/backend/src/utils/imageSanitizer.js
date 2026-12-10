@@ -10,7 +10,7 @@ class InvalidUploadedImageError extends Error {
   }
 }
 
-const sanitizeUploadedImage = async (inputPath, outputDirectory) => {
+const sanitizeUploadedImage = async (inputPath, outputDirectory, filenamePrefix = "fb-") => {
   let metadata;
   try {
     metadata = await sharp(inputPath, { limitInputPixels: 40_000_000 }).metadata();
@@ -22,7 +22,7 @@ const sanitizeUploadedImage = async (inputPath, outputDirectory) => {
   }
 
   await fs.mkdir(outputDirectory, { recursive: true });
-  const filename = `fb-${crypto.randomBytes(32).toString("hex")}.webp`;
+  const filename = `${filenamePrefix}${crypto.randomBytes(32).toString("hex")}.webp`;
   const outputPath = path.join(outputDirectory, filename);
 
   try {

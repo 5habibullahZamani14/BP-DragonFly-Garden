@@ -22,7 +22,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   fetchMenu, fetchCategories,
-  createMenuItem, updateMenuItem, deleteMenuItem, uploadMenuItemImage, createPattern,
+  createMenuItem, updateMenuItem, deleteMenuItem, uploadMenuItemImage, deleteMenuItemImage, createPattern,
   fetchPatterns, uploadMenuItemPatternImage,
   fetchRepoSections, createRepoSection, updateRepoSection, deleteRepoSection, uploadRepoImage, deleteRepoImage, assignMenuItemRepoImage,
   createCategory, updateCategory, deleteCategory, reorderCategories,
@@ -782,6 +782,8 @@ export function MenuTab() {
   const [editingItem, setEditingItem] = useState<Partial<MenuItem> | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [savingItem, setSavingItem] = useState(false);
+  const [removingItemImage, setRemovingItemImage] = useState(false);
   const [variationsTab, setVariationsTab] = useState(false);
   const cropperRef = useRef<ReactCropperElement>(null);
   const patternInputRef = useRef<HTMLInputElement | null>(null);
@@ -1234,7 +1236,7 @@ export function MenuTab() {
       description: editingItem.description,
       price: editingItem.is_dynamic_price ? undefined : editingItem.price,
       category_id: editingItem.category_id,
-      image_url: editingItem.image_url ?? undefined,
+      image_url: editingItem.image_url,
       pattern_id: editingItem.pattern_id,
       repo_image_id: editingItem.repo_image_id,
       is_available: editingItem.is_available,
@@ -1247,33 +1249,90 @@ export function MenuTab() {
       is_dynamic_price: editingItem.is_dynamic_price,
       type: editingItem.type,
     };
+    setSavingItem(true);
+    let finalItemId = editingItem.id;
     try {
-      let finalItemId = editingItem.id;
-      if (editingItem.id) {
-        await updateMenuItem(editingItem.id, payload);
-        toast.success(t("m.itemUpdated"));
+      if (finalItemId) {
+        await updateMenuItem(finalItemId, payload);
       } else {
-        const res = await createMenuItem(payload);
-        finalItemId = res.id;
-        toast.success(t("m.itemCreated"));
+        const result = await createMenuItem(payload);
+        finalItemId = result.id;
+        setEditingItem(current => current ? { ...current, id: result.id } : current);
       }
-      if (imageSrc && cropperRef.current?.cropper) {
-        const canvas = cropperRef.current.cropper.getCroppedCanvas();
-        if (canvas) {
-          canvas.toBlob(async (blob) => {
-            if (blob && finalItemId) { await uploadMenuItemImage(finalItemId, blob); loadData(); }
-          }, "image/jpeg", 0.9);
-        }
-      } else { loadData(); }
+    } catch (error) {
+      safeConsoleError("Failed to save menu item", error);
+      toast.error(t("m.saveFailed"));
+      setSavingItem(false);
+      return;
+    }
+
+    try {
+      if (imageSrc) {
+        const cropper = cropperRef.current?.cropper;
+        if (!cropper || !finalItemId) throw new Error("The selected photo could not be prepared.");
+        const canvas = cropper.getCroppedCanvas();
+        if (!canvas) throw new Error("The selected photo could not be prepared.");
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob(result => result ? resolve(result) : reject(new Error("The selected photo could not be encoded.")), "image/jpeg", 0.9);
+        });
+        await uploadMenuItemImage(finalItemId, blob);
+      }
+      toast.success(editingItem.id ? t("m.itemUpdated") : t("m.itemCreated"));
+      await loadData();
+      setImageSrc(null);
       setIsDialogOpen(false);
-    } catch { toast.error(t("m.saveFailed")); }
+    } catch (error) {
+      safeConsoleError("Failed to upload menu item photo", error);
+      const message = error instanceof Error ? ` ${error.message}` : "";
+      toast.error(`${t("m.photoUploadFailed", "The item was saved, but its photo could not be uploaded. Please try again.")}${message}`);
+      if (finalItemId) await loadData();
+    } finally {
+      setSavingItem(false);
+    }
+  };
+
+  const handleRemoveMenuItemImage = async () => {
+    if (!editingItem) return;
+    if (!editingItem.id) {
+      setEditingItem(current => current ? { ...current, image_url: null, repo_image_id: null, repo_image_url: null } : current);
+      return;
+    }
+
+    setRemovingItemImage(true);
+    try {
+      await deleteMenuItemImage(editingItem.id);
+      setEditingItem(current => current ? { ...current, image_url: null, repo_image_id: null, repo_image_url: null } : current);
+      await loadData();
+      toast.success(t("m.photoRemoved", "Photo removed."));
+    } catch (error) {
+      safeConsoleError("Failed to remove menu item photo", error);
+      const message = error instanceof Error ? ` ${error.message}` : "";
+      toast.error(`${t("m.photoRemoveFailed", "Could not remove the photo.")}${message}`);
+    } finally {
+      setRemovingItemImage(false);
+    }
   };
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
+    const file = e.target.files?.[0];
+    if (file) {
+      if (!["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+        toast.error(t("m.menuImageFormatUnsupported", "Choose a JPEG, PNG, WebP, or GIF image."));
+        e.target.value = "";
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(t("m.menuImageTooLarge", "The image must be 10 MB or smaller."));
+        e.target.value = "";
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => { setImageSrc(reader.result as string); };
-      reader.readAsDataURL(e.target.files[0]);
+      reader.onerror = () => {
+        safeConsoleError("Failed to read selected menu item photo", reader.error);
+        toast.error(t("m.photoReadFailed", "Could not read the selected photo."));
+      };
+      reader.readAsDataURL(file);
     }
   };
 
@@ -1880,8 +1939,15 @@ export function MenuTab() {
                 <Label>{t("m.menuImage")}</Label>
                 {!imageSrc ? (
                   <div className="border-2 border-dashed border-gray-200 rounded-xl p-4 flex flex-col items-center gap-2">
-                    {editingItem?.image_url && <img src={editingItem.image_url} alt="" className="h-24 object-contain mb-2 rounded shadow-sm" />}
-                    <Input type="file" accept="image/*" onChange={onFileChange} className="max-w-[250px]" />
+                    {(editingItem?.image_url || selectedRepoImage?.image_url || editingItem?.repo_image_url) && (
+                      <>
+                        <img src={editingItem?.image_url || selectedRepoImage?.image_url || editingItem?.repo_image_url || undefined} alt="" className="h-24 object-contain mb-2 rounded shadow-sm" />
+                        <Button type="button" variant="outline" size="sm" onClick={() => void handleRemoveMenuItemImage()} disabled={removingItemImage || savingItem}>
+                          {removingItemImage ? t("m.removingPhoto", "Removing photo...") : t("m.removePhoto", "Remove photo")}
+                        </Button>
+                      </>
+                    )}
+                    <Input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif" onChange={onFileChange} className="max-w-[250px]" />
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -2129,7 +2195,11 @@ export function MenuTab() {
                   <div className="grid gap-2 pt-1">
                     <Label>{t("m.repo.image")}</Label>
                     <Select value={editingItem?.repo_image_id ? String(editingItem.repo_image_id) : "none"}
-                      onValueChange={value => setEditingItem(p => ({ ...p, repo_image_id: value === "none" ? null : parseInt(value, 10) }))}>
+                      onValueChange={value => setEditingItem(p => ({
+                        ...p,
+                        repo_image_id: value === "none" ? null : parseInt(value, 10),
+                        ...(value === "none" ? {} : { image_url: null }),
+                      }))}>
                       <SelectTrigger><SelectValue placeholder={t("m.pattern.none")} /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">{t("m.pattern.none")}</SelectItem>
@@ -2179,8 +2249,8 @@ export function MenuTab() {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setIsDialogOpen(false)}>{t("m.cancel")}</Button>
-            <Button onClick={handleSave}>{t("m.saveItem")}</Button>
+            <Button variant="outline" onClick={() => setIsDialogOpen(false)} disabled={savingItem}>{t("m.cancel")}</Button>
+            <Button onClick={handleSave} disabled={savingItem}>{savingItem ? t("m.saving", "Saving...") : t("m.saveItem")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

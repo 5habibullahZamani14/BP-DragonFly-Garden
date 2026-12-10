@@ -537,7 +537,7 @@ export type MenuItemPayload = {
   description?: string;
   price?: number;
   category_id: number;
-  image_url?: string;
+  image_url?: string | null;
   pattern_id?: number | null;
   repo_image_id?: number | null;
   is_available?: boolean;
@@ -571,11 +571,14 @@ export const deleteMenuItem = async (id: number) =>
 export const uploadMenuItemImage = async (id: number, file: Blob) => {
   const formData = new FormData();
   formData.append("image", file, "image.jpg");
-  return safeFetch<{ success: boolean; image_url: string; repo_image_id: number }>(`/management/menu/${id}/image`, {
+  return safeFetch<{ success: boolean; image_url: string; repo_image_id: number | null }>(`/management/menu/${id}/image`, {
     method: "POST",
     body: formData,
   });
 };
+
+export const deleteMenuItemImage = async (id: number) =>
+  safeFetch<{ success: boolean }>(`/management/menu/${id}/image`, { method: "DELETE" });
 
 export interface PromotionTemplate {
   id: number;

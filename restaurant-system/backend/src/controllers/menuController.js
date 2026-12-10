@@ -36,21 +36,24 @@ const broadcastMenuAdminUpdate = (payload = {}) => {
   if (broadcast) broadcast({ type: "MENU_ADMIN_UPDATE", payload });
 };
 
-/** Remove a menu image file only when no other menu item still references it. */
+/** Remove an uploaded image only when it has no remaining menu, pattern, or repository references. */
 const deleteMenuImageIfUnused = async (imageUrl, excludeItemId = null) => {
-  if (!imageUrl || !imageUrl.startsWith("/menu-images/")) return;
+  const match = typeof imageUrl === "string"
+    ? imageUrl.match(/^\/menu-images\/(?:menu-|fb-)[a-f0-9]{64}\.webp$/i)
+    : null;
+  if (!match) return;
 
-  const params = [imageUrl];
-  let sql = `SELECT id FROM menu_items WHERE image_url = ?`;
-  if (excludeItemId != null) {
-    sql += ` AND id != ?`;
-    params.push(excludeItemId);
-  }
+  const stillUsed = await get(
+    `SELECT
+       (SELECT COUNT(*) FROM menu_items WHERE image_url = ? AND (? IS NULL OR id != ?)) +
+       (SELECT COUNT(*) FROM patterns WHERE image_url = ?) +
+       (SELECT COUNT(*) FROM repo_images WHERE image_url = ?) AS count`,
+    [imageUrl, excludeItemId, excludeItemId, imageUrl, imageUrl]
+  );
+  if (stillUsed?.count) return;
 
-  const stillUsed = await all(sql, params);
-  if (stillUsed.length > 0) return;
-
-  const filePath = path.join(__dirname, "../../../../frontend/public", imageUrl);
+  const publicDir = path.resolve(__dirname, "../../../../frontend/public");
+  const filePath = path.join(publicDir, "menu-images", match[0].slice("/menu-images/".length));
   if (fs.existsSync(filePath)) {
     try {
       fs.unlinkSync(filePath);
@@ -310,14 +313,18 @@ const updateMenuItem = async (req, res) => {
   const { id } = req.params;
   const { name, description, price, category_id, image_url, pattern_id, repo_image_id, is_available, is_popular, is_promo, promo_label, card_size, promo_affects_price, promo_discount_percent, type, is_dynamic_price } = req.body;
   try {
+    const existingImage = image_url !== undefined
+      ? await get("SELECT image_url FROM menu_items WHERE id = ?", [id])
+      : null;
     await run(
       `UPDATE menu_items 
-       SET name = COALESCE(?, name), description = COALESCE(?, description), price = COALESCE(?, price), category_id = COALESCE(?, category_id), image_url = COALESCE(?, image_url), pattern_id = COALESCE(?, pattern_id), repo_image_id = COALESCE(?, repo_image_id), is_available = COALESCE(?, is_available), is_popular = COALESCE(?, is_popular), is_promo = COALESCE(?, is_promo), promo_label = COALESCE(?, promo_label), card_size = COALESCE(?, card_size), promo_affects_price = COALESCE(?, promo_affects_price), promo_discount_percent = ?, type = COALESCE(?, type), is_dynamic_price = COALESCE(?, is_dynamic_price, is_dynamic_price)
+       SET name = COALESCE(?, name), description = COALESCE(?, description), price = COALESCE(?, price), category_id = COALESCE(?, category_id), image_url = CASE WHEN ? = 1 THEN ? ELSE image_url END, pattern_id = COALESCE(?, pattern_id), repo_image_id = CASE WHEN ? = 1 THEN ? ELSE repo_image_id END, is_available = COALESCE(?, is_available), is_popular = COALESCE(?, is_popular), is_promo = COALESCE(?, is_promo), promo_label = COALESCE(?, promo_label), card_size = COALESCE(?, card_size), promo_affects_price = COALESCE(?, promo_affects_price), promo_discount_percent = ?, type = COALESCE(?, type), is_dynamic_price = COALESCE(?, is_dynamic_price, is_dynamic_price)
        WHERE id = ?`,
       [
-        name, description, price, category_id, image_url, 
+        name, description, price, category_id, image_url !== undefined ? 1 : 0, image_url,
         pattern_id !== undefined ? pattern_id : null, 
-        repo_image_id !== undefined ? repo_image_id : null, 
+        repo_image_id !== undefined ? 1 : 0,
+        repo_image_id,
         is_available !== undefined ? (is_available ? 1 : 0) : null, 
         is_popular !== undefined ? (is_popular ? 1 : 0) : null, 
         is_promo !== undefined ? (is_promo ? 1 : 0) : null, 
@@ -329,6 +336,9 @@ const updateMenuItem = async (req, res) => {
         id
       ]
     );
+    if (existingImage?.image_url && existingImage.image_url !== image_url) {
+      await deleteMenuImageIfUnused(existingImage.image_url, id);
+    }
     
     // Emit WebSocket event for menu update
     const broadcast = getBroadcast();
@@ -399,49 +409,53 @@ const applyDefaultCardSize = async (req, res) => {
 };
 
 const uploadMenuItemImage = async (req, res) => {
-  const { id } = req.params;
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ success: false, error: "Invalid menu item ID." });
+  }
   if (!req.file) {
     return res.status(400).json({ success: false, message: "No image file provided." });
   }
 
   try {
-    const sections = await all(`SELECT id, max_bytes FROM image_repository_sections ORDER BY max_bytes DESC`);
-    if (sections.length === 0) {
-      return res.status(400).json({ success: false, message: "No repository sections exist. Create a repository section before uploading item images." });
+    const existing = await get("SELECT image_url FROM menu_items WHERE id = ?", [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: "Menu item not found." });
     }
 
-    const sectionId = sections[0].id;
     const imageUrl = `/menu-images/${req.file.filename}`;
-    const filePath = path.join(__dirname, "../../../../frontend/public", imageUrl);
-    await compressImage(filePath, Number(sections[0].max_bytes) || 102400);
+    const filePath = path.join(__dirname, "../../../../frontend/public/menu-images", req.file.filename);
+    await compressImage(filePath);
+    await run("UPDATE menu_items SET image_url = ?, repo_image_id = NULL WHERE id = ?", [imageUrl, id]);
 
-    const stats = await fs.promises.stat(filePath);
-    if (stats.size > Number(sections[0].max_bytes)) {
-      await fs.promises.unlink(filePath).catch(() => {});
-      return res.status(413).json({ error: `Image exceeds maximum allowed size of ${sections[0].max_bytes} bytes even after compression.` });
+    if (existing.image_url && existing.image_url !== imageUrl) {
+      await deleteMenuImageIfUnused(existing.image_url, id);
     }
 
-    const repoName = req.body.name ? String(req.body.name).trim() : `item-image-${Date.now()}`;
-    const result = await run(
-      `INSERT INTO repo_images (section_id, name, image_url, size_bytes) VALUES (?, ?, ?, ?)`,
-      [sectionId, repoName, imageUrl, stats.size]
-    );
+    broadcastMenuUpdate({ id });
 
-    const existing = await all(`SELECT image_url FROM menu_items WHERE id = ?`, [id]);
-    const oldImageUrl = existing.length > 0 ? existing[0].image_url : null;
+    res.json({ success: true, image_url: imageUrl, repo_image_id: null });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+};
 
-    await run(`UPDATE menu_items SET repo_image_id = ?, image_url = NULL WHERE id = ?`, [result.lastID, id]);
+const clearMenuItemImage = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ success: false, error: "Invalid menu item ID." });
+  }
 
-    if (oldImageUrl && oldImageUrl !== imageUrl) {
-      await deleteMenuImageIfUnused(oldImageUrl, id);
+  try {
+    const existing = await get("SELECT image_url FROM menu_items WHERE id = ?", [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: "Menu item not found." });
     }
 
-    const broadcast = getBroadcast();
-    if (broadcast) {
-      broadcast({ type: "MENU_UPDATE", payload: { id } });
-    }
-
-    res.json({ success: true, image_url: imageUrl, repo_image_id: result.lastID });
+    await run("UPDATE menu_items SET image_url = NULL, repo_image_id = NULL WHERE id = ?", [id]);
+    if (existing.image_url) await deleteMenuImageIfUnused(existing.image_url, id);
+    broadcastMenuUpdate({ id });
+    res.json({ success: true });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -753,7 +767,17 @@ const assignMenuItemRepoImage = async (req, res) => {
   const { id } = req.params;
   const { repo_image_id } = req.body;
   try {
-    await run(`UPDATE menu_items SET repo_image_id = ? WHERE id = ?`, [repo_image_id || null, id]);
+    const existing = await get("SELECT image_url FROM menu_items WHERE id = ?", [id]);
+    const assignedRepoImageId = repo_image_id || null;
+    await run(
+      `UPDATE menu_items
+       SET repo_image_id = ?, image_url = CASE WHEN ? IS NOT NULL THEN NULL ELSE image_url END
+       WHERE id = ?`,
+      [assignedRepoImageId, assignedRepoImageId, id]
+    );
+    if (assignedRepoImageId && existing?.image_url) {
+      await deleteMenuImageIfUnused(existing.image_url, id);
+    }
     const broadcast = getBroadcast();
     if (broadcast) {
       broadcast({ type: "MENU_UPDATE", payload: { id } });
@@ -1307,7 +1331,7 @@ const applyPromotionToAll = async (req, res) => {
 
 module.exports = {
   getMenu, getCategories, recomputePopular, getRecommendations,
-  createMenuItem, updateMenuItem, setMenuItemAvailability, deleteMenuItem, uploadMenuItemImage,
+  createMenuItem, updateMenuItem, setMenuItemAvailability, deleteMenuItem, uploadMenuItemImage, clearMenuItemImage,
   createPattern, getPatterns, updatePattern, deletePattern,
   uploadMenuItemPatternImage, updateMenuItemPattern,
   getRepoSections, createRepoSection, updateRepoSection, deleteRepoSection,

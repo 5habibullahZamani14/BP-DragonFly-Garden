@@ -349,7 +349,7 @@ export default {
     "m.menuDialogDesc": "设置价格、分类并手动覆盖促销。",
     "m.itemName": "名称 *",
     "m.selectCategory": "选择分类",
-    "m.menuImageHelp": "支持 JPG、PNG、WebP、HEIC 等常见格式。高清图片会自动缩放。建议裁剪为 4:3 比例。最大文件大小：10MB。",
+    "m.menuImageHelp": "支持 JPEG、PNG、WebP 或 GIF 图片。照片会自动优化。建议裁剪为 4:3 比例。最大文件大小：10MB。",
     "m.selectImageDevice": "从设备选择图片。",
     "m.rotate": "旋转",
     "m.flip": "翻转",
